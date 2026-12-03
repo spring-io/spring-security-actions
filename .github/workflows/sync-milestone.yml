@@ -25,6 +25,13 @@ name: sync-milestone
 # release is ready), so that every branch is built again with the dependency updates that the train has,
 # and tested. Every night the caller runs it with no milestone. See docs/milestones.md.
 #
+# With a release train and no milestone, it moves the current releases into that train in one run: the
+# release that each frozen branch builds now, and each long-term support one (`milestones` names others
+# instead), with their commercial milestones and hotfixes, and never the next release of an active branch.
+# Their due dates and lines are set, a release in another train leaves it, and their branches are built
+# again, which joins the new train: a branch has the dependency updates of the train that it was built
+# against, so it cannot just be joined to another one. The train must exist.
+#
 # An edit by the user of the token is the one of this workflow, and is left alone, unless the description
 # starts with ! (the owner of the token asking for a run: the ! is taken out, and it runs once).
 #
@@ -60,6 +67,16 @@ on:
         type: string
         required: false
         default: ""
+      release-train:
+        description: "The branch of a release train, 2026.12.17, to move the current releases into. Only with no milestone. The train must exist"
+        type: string
+        required: false
+        default: ""
+      milestones:
+        description: "With release-train, the versions to move instead of the current releases, 7.0.10, 7.1.4, 6.5.15. A hotfix follows its release"
+        type: string
+        required: false
+        default: ""
       release-train-repository:
         description: "The release train repository (owner/repo). A caller that passes an empty value, as a variable that is not set is, gets the default"
         type: string
@@ -78,18 +95,38 @@ on:
 permissions:
   contents: read
 
-# One edit after the other, in the order they were made: an edit that waited would be replaced by
-# the next one, and with it what it changed (the train that the release has to leave) would be lost.
-# A group belongs to the repository that calls this workflow. A caller must not have a group of the
-# same name: that cancels the caller.
-concurrency:
-  group: sync-milestone
-  queue: max
-
 jobs:
+  # Whether the edit is the handler's own, which is left alone. It is a job of its own, with no
+  # concurrency group, so that those edits (the writes of a run fire one each) do not wait in the
+  # queue of the job that does the work: they end at once, and in parallel.
+  check:
+    name: Check the edit
+    runs-on: ${{ inputs.runs-on || 'ubuntu-latest' }}
+    outputs:
+      skipped: ${{ steps.check.outputs.skipped }}
+    steps:
+      - name: Is it an edit of the handler
+        id: check
+        uses: $/sync-milestone
+        with:
+          check-only: "true"
+          repository: ${{ inputs.repository }}
+          milestone: ${{ inputs.milestone }}
+          sender: ${{ inputs.sender }}
+          token: ${{ secrets.RELEASE_AUTOMATION_TOKEN }}
+
   sync-milestone:
     name: Sync the milestone
+    needs: check
+    if: ${{ needs.check.outputs.skipped != 'true' }}
     runs-on: ${{ inputs.runs-on || 'ubuntu-latest' }}
+    # One edit after the other, in the order they were made: an edit that waited would be replaced by
+    # the next one, and with it what it changed (the train that the release has to leave) would be lost.
+    # A group belongs to the repository that calls this workflow. A caller must not have a group of the
+    # same name: that cancels the caller.
+    concurrency:
+      group: sync-milestone
+      queue: max
     steps:
       # With no milestone, which syncs all of them: first the milestones of the cycle, from the version of gradle.properties as
       # the branches are now, as the code freeze does after the bump (see docs/milestones.md).
@@ -108,5 +145,7 @@ jobs:
           dry-run: ${{ inputs.dry-run }}
           changes: ${{ inputs.changes }}
           sender: ${{ inputs.sender }}
+          release-train: ${{ inputs.release-train }}
+          milestones: ${{ inputs.milestones }}
           release-train-repository: ${{ inputs.release-train-repository || 'spring-io/release-train' }}
           token: ${{ secrets.RELEASE_AUTOMATION_TOKEN }}

@@ -84,6 +84,12 @@ on:
       milestone:
         description: "The title of the milestone, 7.0.9. Empty is all of them, and builds all the release branches again"
         required: false
+      release-train:
+        description: "The train to move the current releases into, 2026.12.17. Only with no milestone"
+        required: false
+      milestones:
+        description: "With a train, the versions to move instead of the current releases: 7.0.10, 7.1.4, 6.5.15"
+        required: false
       dry-run:
         description: "Only say what would be done"
         type: boolean
@@ -96,6 +102,8 @@ jobs:
     with:
       repository: ${{ github.repository }}
       milestone: ${{ inputs.milestone || github.event.milestone.title }}
+      release-train: ${{ inputs.release-train }}
+      milestones: ${{ inputs.milestones }}
       dry-run: ${{ github.event_name == 'workflow_dispatch' && inputs.dry-run }}
       changes: ${{ toJSON(github.event.changes) }}
       sender: ${{ (github.event_name == 'milestone' && github.event.sender.login) || '' }}
@@ -159,6 +167,28 @@ All of them means the open milestones that have a release, in the OSS repository
 A run for one milestone builds its releases again (`would be rebuilt (requested)` in a dry run), because the dependency updates of its train may have changed. An edit builds them again only when it changed the train (`(train changed)`): a typo in the description starts nothing.
 
 It is how to bring the milestones of a project to what the handler would have made, after this was set up: run the dry run, read the summary, and run it again with `dry-run` off.
+
+### Moving the current releases into a train
+
+To put every release that is built now into a train, run `sync-milestone` of the commercial repository with `release-train` (`2026.12.17`) and no `milestone`, and `dry-run` on first. It is one run, instead of one edit for each release (an edit of the owner of the token needs a `!`, and each edit queues runs):
+
+| What you want | Inputs |
+|---|---|
+| the current releases into the train | `release-train` `2026.12.17`, `milestone` empty |
+| only some of them | the same, and `milestones` `7.0.10, 6.5.15` (a hotfix follows its release, and is not named) |
+
+The current releases are the release of each frozen branch (`7.0.10`, `7.1.4`, `7.2.1`) and each long-term support one (`6.5.15`, `5.8.31`), found from the branches. **The release of an active branch is not one**: it is the hotfix of the frozen release (`7.0.10.1`), which follows it, and the milestone after it (`7.0.11`, `7.1.5`, `7.2.2`) is the tracker of the next train, which only the commercial repository has. They are not touched. The train must exist.
+
+The run, in order:
+
+1. Each release leaves the train that its old due date, or its line, names, if it joined it. One that is ready there cannot: its description says `ERROR: Cannot leave...`, and nothing else of it changes.
+2. The due date of the OSS milestone is set to the date of the train, the commercial milestone follows, and the hotfix is due on the commercial general availability of the train. A long-term support milestone gets the line `Release Train: 2026.12.17` (the rest of its description is kept), and its due date follows the train.
+3. The release workflow is started on the embargoed branches of those releases (frozen and long-term support first, then the active ones for the hotfixes), and the run waits for them. Nothing else is built.
+4. The lines `Release Train: ...` are written for what has joined, in the same run, hotfixes included. A hotfix with nothing to build has its due date only.
+
+**Why the branches are built again, and not just joined.** The release branch (`release/7.0.10`) has the dependency updates of the train that it was built against, one commit for each dependency with its issue. A release that moves to another train needs the updates of that train, and joining the branch that exists would put it in a train whose updates it does not have. So the embargoed branch is built again, and that run joins the train. It is also why every change of a milestone that changes the train builds the branches again, and why the nightly run builds them until a release is ready.
+
+The writes of this run are edits of the user of the token, so the runs that they start (the caller of the commercial repository, and the one that the OSS caller dispatches) end as skipped. They are decided by a job of their own that has no queue, so they do not wait behind this run: the queue holds only the runs that have work.
 
 ### The nightly run
 

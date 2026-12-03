@@ -9,7 +9,7 @@ import {
   withTrainLine,
 } from "./descriptions.js";
 import { call, parseRepository } from "./octokit.js";
-import { rebuildReleases } from "./rebuild.js";
+import { discover, rebuildReleases } from "./rebuild.js";
 import {
   commercialAvailability,
   dateOf,
@@ -75,6 +75,11 @@ export function repositoriesOf(repository) {
  * no rebuild) and takes the releases as joined: it is for after the release workflow joined,
  * to write the lines. `rebuild` false does not start the rebuild (the run for all does it). A run
  * for one milestone with no `changes` (by hand) builds its releases again, whatever the train.
+ *
+ * `train` (2026.12.17) moves the release into that train: the due date of the OSS milestone is
+ * set to its date (for a long-term support version, the line of its description is), after the
+ * release has left the train that its old due date or line names. The rest is as for an edit
+ * of the due date. It is how the run for all moves the current releases into a train.
  */
 export async function syncMilestone(
   {
@@ -87,6 +92,7 @@ export async function syncMilestone(
     rebuild = true,
     override = false,
     dryRun = false,
+    train: assigned = "",
   },
   { octokit, log = () => {}, ...timing },
 ) {
@@ -310,11 +316,14 @@ export async function syncMilestone(
     const hotTitle = PATCH.test(ossTitle) ? `${ossTitle}.1` : "";
     const hotfix = await find(host, hotTitle);
     const mirror = await find(host, ossTitle);
-    const date = dateOf(found.due_on);
+    const date = assigned
+      ? assigned.replaceAll(".", "-")
+      : dateOf(found.due_on);
     const name = trainOfDate(date);
 
     // the trains that the versions may be in, and are not due in any more
     const previous = new Set([
+      assigned ? trainOfDate(dateOf(found.due_on)) : "",
       changes?.due_on ? trainOfDate(dateOf(changes.due_on.from)) : "",
       trainOf(changes?.description?.from),
       trainOf(found.description),
@@ -334,6 +343,11 @@ export async function syncMilestone(
         await write(host, hotfix, { description: line });
       }
       return;
+    }
+
+    // moving the release into a train sets its due date, now that it has left the old one
+    if (assigned) {
+      await write(oss, found, { date });
     }
 
     // The date is kept. The line is there once the train says that the release is in it, and
@@ -410,8 +424,10 @@ export async function syncMilestone(
       );
       return;
     }
-    const name = trainOf(found.description);
-    const previous = trainOf(changes?.description?.from);
+    const name = assigned || trainOf(found.description);
+    const previous = assigned
+      ? trainOf(found.description)
+      : trainOf(changes?.description?.from);
     const left = await leave(previous && previous !== name ? [previous] : [], [
       ltsTitle,
     ]);
@@ -424,6 +440,12 @@ export async function syncMilestone(
         ),
       });
       return;
+    }
+    // moving the release into a train writes the line that a person would have typed
+    if (assigned) {
+      await write(host, found, {
+        description: withTrainLine(found.description, trainLine(assigned)),
+      });
     }
     if (!name) {
       await write(host, found, { date: null });
@@ -522,6 +544,38 @@ const byVersion = (a, b) =>
   a.title.localeCompare(b.title, undefined, { numeric: true });
 
 /**
+ * The release versions of a list typed by a person (`7.0.10, 7.1.4 6.5.15`), commas or
+ * spaces between them. A hotfix is not one of them: it follows its release.
+ */
+export function parseVersions(text) {
+  const versions = (text ?? "").split(/[\s,]+/).filter(Boolean);
+  for (const version of versions) {
+    if (HOTFIX.test(version)) {
+      throw new Error(
+        `${version} is a hotfix: it follows its release, so name ${version.split(".").slice(0, 3).join(".")}`,
+      );
+    }
+    if (!RELEASE.test(version)) {
+      throw new Error(`${version} is not the version of a release`);
+    }
+  }
+  return versions;
+}
+
+/** The totals of what was done for each milestone, from their events. */
+export function totalsOf(results) {
+  const events = results.flatMap((r) => r.events);
+  const count = (predicate) => events.filter(predicate).length;
+  return {
+    milestones: results.length,
+    descriptions: count((e) => e.type === "update" && e.description),
+    dueDates: count((e) => e.type === "update" && e.due),
+    leaves: count((e) => e.type === "leave"),
+    rebuilds: count((e) => e.type === "rebuild"),
+  };
+}
+
+/**
  * Syncs every open milestone of a project that has a release: the OSS milestones of the
  * releases (each with its commercial milestone and its hotfix), and the commercial milestones
  * of long-term support that have no OSS milestone. What was done for each, and the totals,
@@ -530,9 +584,24 @@ const byVersion = (a, b) =>
  * of a release, and an OSS milestone with no due date and no train line (it has never been in
  * a train, and its commercial milestone may be one that was released long ago), are left
  * alone.
+ *
+ * With `train` (2026.12.17) it moves releases into that train instead, and the train must
+ * exist. They are `versions` if there are any, else the current releases: the release that each
+ * frozen branch builds now, and each long-term support branch (see discover). Never the
+ * release of an active branch: that is the hotfix of the frozen one, which follows it, and
+ * the milestone after it is the tracker of the next train. `only` has the versions that the
+ * release workflow has to build for them, the hotfixes too, and `targets` the milestones.
  */
 export async function syncAll(
-  { repository, project, trainRepository, dispatch = true, dryRun = false },
+  {
+    repository,
+    project,
+    trainRepository,
+    dispatch = true,
+    dryRun = false,
+    train = "",
+    versions = [],
+  },
   { octokit, log = () => {} },
 ) {
   const { oss, host } = repositoriesOf(repository);
@@ -550,31 +619,69 @@ export async function syncAll(
   };
   const ossAll = await list(oss, "all");
   const known = new Set(ossAll.map((m) => m.title));
-  const targets = [
-    // a milestone with no due date and no line has never been in a train: there is nothing to sync
-    ...ossAll
-      .filter(
-        (m) =>
-          m.state === "open" &&
-          RELEASE.test(m.title) &&
-          (m.due_on || trainOf(m.description)),
-      )
-      .sort(byVersion)
-      .map((m) => ({ repository: oss, title: m.title })),
-    // long-term support: it has no OSS milestone, and a branch for it or a line in its description
-    ...(
-      await Promise.all(
-        (await list(host, "open"))
-          .filter((m) => PATCH.test(m.title) && !known.has(m.title))
-          .sort(byVersion)
-          .map(async (m) =>
-            trainOf(m.description) || (await isLts(octokit, host, m.title))
-              ? { repository: host, title: m.title }
-              : undefined,
-          ),
-      )
-    ).filter(Boolean),
-  ];
+  let targets;
+  if (train) {
+    const found = await readTrain(octokit, trainRepository, train);
+    if (!found.found) {
+      throw new Error(
+        `The release train ${train} does not exist in ${trainRepository}`,
+      );
+    }
+    if (versions.length > 0) {
+      const ossOpen = new Set(
+        ossAll.filter((m) => m.state === "open").map((m) => m.title),
+      );
+      const hostOpen = new Set((await list(host, "open")).map((m) => m.title));
+      targets = [];
+      for (const title of versions) {
+        if (ossOpen.has(title)) {
+          targets.push({ repository: oss, title });
+        } else if (hostOpen.has(title) && (await isLts(octokit, host, title))) {
+          targets.push({ repository: host, title });
+        } else {
+          throw new Error(
+            `${title} is not an open milestone of ${oss}, nor of long-term support in ${host}`,
+          );
+        }
+      }
+    } else {
+      const { items, notes } = await discover(octokit, { oss, host });
+      notes.forEach((n) => log(n));
+      // the active branches are not asked: their release is the hotfix of the frozen one
+      targets = items
+        .filter((i) => i.kind === "frozen" || i.kind === "lts")
+        .map((i) => ({
+          repository: i.kind === "frozen" ? oss : host,
+          title: i.release,
+        }));
+    }
+  } else {
+    targets = [
+      // a milestone with no due date and no line has never been in a train: there is nothing to sync
+      ...ossAll
+        .filter(
+          (m) =>
+            m.state === "open" &&
+            RELEASE.test(m.title) &&
+            (m.due_on || trainOf(m.description)),
+        )
+        .sort(byVersion)
+        .map((m) => ({ repository: oss, title: m.title })),
+      // long-term support: it has no OSS milestone, and a branch for it or a line in its description
+      ...(
+        await Promise.all(
+          (await list(host, "open"))
+            .filter((m) => PATCH.test(m.title) && !known.has(m.title))
+            .sort(byVersion)
+            .map(async (m) =>
+              trainOf(m.description) || (await isLts(octokit, host, m.title))
+                ? { repository: host, title: m.title }
+                : undefined,
+            ),
+        )
+      ).filter(Boolean),
+    ];
+  }
   const results = [];
   for (const target of targets) {
     const { actions, events } = await syncMilestone(
@@ -586,21 +693,16 @@ export async function syncAll(
         dispatch,
         rebuild: false,
         dryRun,
+        train,
       },
       { octokit, log },
     );
     results.push({ ...target, actions, events });
   }
-  const events = results.flatMap((r) => r.events);
-  const count = (predicate) => events.filter(predicate).length;
-  return {
-    results,
-    totals: {
-      milestones: results.length,
-      descriptions: count((e) => e.type === "update" && e.description),
-      dueDates: count((e) => e.type === "update" && e.due),
-      leaves: count((e) => e.type === "leave"),
-      rebuilds: count((e) => e.type === "rebuild"),
-    },
-  };
+  const only = targets.flatMap((t) =>
+    t.repository === oss && PATCH.test(t.title)
+      ? [t.title, `${t.title}.1`]
+      : [t.title],
+  );
+  return { results, totals: totalsOf(results), targets, only };
 }

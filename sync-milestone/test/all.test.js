@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { renderAll } from "../src/index.js";
-import { syncAll, syncMilestone } from "../src/sync.js";
+import { parseVersions, syncAll, syncMilestone } from "../src/sync.js";
 import {
   HOST,
   OSS,
@@ -62,6 +62,7 @@ function project({ joined = true } = {}) {
     },
     trains: {
       "2026.10.22": trainYaml({ joined: ["7.0.9", "7.0.9.1"] }),
+      "2026.12.17": trainYaml({ availability: "2027-01-21" }),
       "2026.11.19": trainYaml({
         availability: "2026-12-17",
         joined: joined
@@ -256,6 +257,165 @@ describe("syncAll", () => {
     );
     expect(totals.leaves).toBe(0);
     expect(github.dispatches).toEqual([]);
+  });
+});
+
+describe("syncAll with a release train", () => {
+  const options = { repository: OSS, train: "2026.12.17", ...common };
+  const run = (github, more = {}) =>
+    syncAll({ ...options, ...more }, { octokit: github });
+
+  it("moves the current releases, with their mirrors, hotfixes and long-term support, and not the rest", async () => {
+    const { github, oss, host } = project();
+    const { results, only } = await run(github);
+    // the release of each frozen branch and each long-term support branch: not the active ones
+    expect(
+      results.map((r) => `${r.repository === OSS ? "oss" : "host"} ${r.title}`),
+    ).toEqual(["oss 7.0.9", "oss 7.1.3", "host 5.8.30"]);
+    expect(only).toEqual(["7.0.9", "7.0.9.1", "7.1.3", "7.1.3.1", "5.8.30"]);
+    for (const title of ["7.0.9", "7.1.3"]) {
+      expect(oss[title].due_on).toBe("2026-12-17T12:00:00Z");
+    }
+    expect(host.m709.due_on).toBe("2026-12-17T12:00:00Z");
+    // the hotfix is due on the commercial general availability of the train, at once
+    expect(host.h709.due_on).toBe("2027-01-21T12:00:00Z");
+    expect(host.h713.due_on).toBe("2027-01-21T12:00:00Z");
+    expect(host.lts.description).toBe("Release Train: 2026.12.17");
+    // the trackers of the next train, and what is not a release, are not touched
+    expect(oss.undated.due_on).toBeNull();
+    expect(host.tracker.due_on).toBe("2026-12-17T12:00:00Z");
+    expect(host.tracker.description).toBe("");
+    expect(host.other.description).toBe("");
+    expect(
+      github.updates
+        .map((u) => u.number)
+        .filter((n) => n === oss.undated.number),
+    ).toEqual([]);
+  });
+
+  it("does not write a train line that the train does not say yet: that is after the rebuild", async () => {
+    const { github, oss, host } = project();
+    await run(github);
+    expect(oss["7.0.9"].description).toBe("");
+    expect(host.h709.description).toBe("");
+  });
+
+  it("makes the releases leave the train that they are in, and only that one", async () => {
+    // 7.0.9 and 7.1.3 were due on 2026.11.19, and joined it, with their hotfixes, and 5.8.30 names it
+    const { github } = project({ joined: true });
+    const { totals } = await run(github);
+    expect(totals.leaves).toBe(5);
+    expect(
+      github.dispatches.map((d) => `${d.workflow} ${d.ref}`).sort(),
+    ).toEqual([
+      "release-train-leave.yml release/5.8.30",
+      "release-train-leave.yml release/7.0.9",
+      "release-train-leave.yml release/7.0.9.1",
+      "release-train-leave.yml release/7.1.3",
+      "release-train-leave.yml release/7.1.3.1",
+    ]);
+    // a train that none of them joined has nothing to leave
+    const none = project({ joined: false });
+    expect((await run(none.github)).totals.leaves).toBe(0);
+    expect(none.github.dispatches).toEqual([]);
+  });
+
+  it("says that a release cannot leave a train in which it is ready, and changes nothing else of it", async () => {
+    const { oss, host } = project();
+    oss["7.0.9"].description = "Release Train: 2026.10.22";
+    const github = fakeGitHub({
+      milestones: { [OSS]: Object.values(oss), [HOST]: Object.values(host) },
+      branches: ["release/7.0.9", "release/7.0.9.1"],
+      versions: {
+        "embargoed/frozen/7.0.x": "7.0.9-SNAPSHOT",
+        "embargoed/active/7.0.x": "7.0.9-SNAPSHOT",
+      },
+      trains: {
+        "2026.10.22": trainYaml({
+          joined: ["7.0.9", "7.0.9.1"],
+          ready: ["7.0.9"],
+        }),
+        "2026.12.17": trainYaml({ availability: "2027-01-21" }),
+      },
+    });
+    await syncAll({ ...options, versions: ["7.0.9"] }, { octokit: github });
+    expect(oss["7.0.9"].description).toBe(
+      "ERROR: Cannot leave the Release Train 2026.10.22: it is ready",
+    );
+    expect(oss["7.0.9"].due_on).toBe("2026-11-19T00:00:00Z");
+    expect(github.dispatches).toEqual([]);
+  });
+
+  it("moves the versions that are named, and only them", async () => {
+    const { github, oss } = project();
+    const { results, only } = await run(github, { versions: ["7.1.3"] });
+    expect(results.map((r) => r.title)).toEqual(["7.1.3"]);
+    expect(only).toEqual(["7.1.3", "7.1.3.1"]);
+    expect(oss["7.1.3"].due_on).toBe("2026-12-17T12:00:00Z");
+    expect(oss["7.0.9"].due_on).toBe("2026-11-19T00:00:00Z");
+    const lts = project();
+    const named = await run(lts.github, { versions: ["5.8.30"] });
+    expect(named.only).toEqual(["5.8.30"]);
+    expect(lts.host.lts.description).toBe("Release Train: 2026.12.17");
+  });
+
+  it("fails for a version that is not an open milestone of a release", async () => {
+    const { github } = project();
+    await expect(run(github, { versions: ["7.0.8"] })).rejects.toThrow(
+      /7\.0\.8 is not an open milestone/,
+    );
+    await expect(run(github, { versions: ["6.4.21"] })).rejects.toThrow(
+      /6\.4\.21 is not an open milestone/,
+    );
+    expect(github.updates).toEqual([]);
+  });
+
+  it("fails, and writes nothing, for a train that does not exist", async () => {
+    const { github } = project();
+    await expect(run(github, { train: "2030.01.01" })).rejects.toThrow(
+      /2030\.01\.01 does not exist/,
+    );
+    expect(github.updates).toEqual([]);
+    expect(github.dispatches).toEqual([]);
+  });
+
+  it("writes nothing and starts nothing in a dry run, and says what it would do", async () => {
+    const { github, oss } = project({ joined: true });
+    const { results } = await run(github, { dryRun: true });
+    expect(github.updates).toEqual([]);
+    expect(github.dispatches).toEqual([]);
+    expect(oss["7.0.9"].due_on).toBe("2026-11-19T00:00:00Z");
+    const said = results.flatMap((r) => r.actions).join("\n");
+    expect(said).toMatch(/would change .* 7\.0\.9: due 2026-12-17/);
+    expect(said).toMatch(/7\.0\.9 would leave the release train 2026\.11\.19/);
+  });
+
+  it("changes nothing when it is done again", async () => {
+    const { github } = project();
+    await run(github);
+    const again = await run(github);
+    expect(again.totals.descriptions).toBe(0);
+    expect(again.totals.dueDates).toBe(0);
+  });
+});
+
+describe("parseVersions", () => {
+  it("reads commas and spaces", () => {
+    expect(parseVersions("7.0.10, 7.1.4  6.5.15,\n7.2.0-RC1")).toEqual([
+      "7.0.10",
+      "7.1.4",
+      "6.5.15",
+      "7.2.0-RC1",
+    ]);
+    expect(parseVersions("")).toEqual([]);
+    expect(parseVersions(undefined)).toEqual([]);
+  });
+
+  it("fails for a hotfix, and for what is not a release", () => {
+    expect(() => parseVersions("7.0.10.1")).toThrow(/follows its release/);
+    expect(() => parseVersions("7.0.x")).toThrow(
+      /not the version of a release/,
+    );
   });
 });
 

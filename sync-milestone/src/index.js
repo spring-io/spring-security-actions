@@ -2,7 +2,13 @@ import * as core from "@actions/core";
 import { createOctokit, parseRepository } from "./octokit.js";
 import { execute, isMain } from "./run.js";
 import { rebuildReleases } from "./rebuild.js";
-import { repositoriesOf, syncAll, syncMilestone } from "./sync.js";
+import {
+  parseVersions,
+  repositoriesOf,
+  syncAll,
+  syncMilestone,
+  totalsOf,
+} from "./sync.js";
 import { addSummary } from "./summary.js";
 
 /**
@@ -71,6 +77,7 @@ export function renderAll({
   results,
   totals,
   rebuilds = [],
+  notes = [],
 }) {
   const lines = [
     `# Sync of all the milestones of ${repository}${dryRun ? "     DRY RUN: nothing was written or run" : ""}`,
@@ -95,6 +102,9 @@ export function renderAll({
       "",
     );
   }
+  if (notes.length > 0) {
+    lines.push(...notes.map((n) => `- ${n}`), "");
+  }
   const verb = dryRun ? "would" : "did";
   lines.push(
     `**Totals:** ${plural(totals.milestones, "milestone")} looked at. ${plural(totals.descriptions, "description")} ${verb} change, ${plural(totals.dueDates, "due date")}, ${plural(totals.leaves, "release")} ${verb} leave a train${rebuilds.length > 0 ? `, ${plural(rebuilds.filter((r) => ["rebuilt", "would rebuild"].includes(r.result)).length, "branch")} ${dryRun ? "would be" : "were"} rebuilt` : ""}.`,
@@ -103,36 +113,78 @@ export function renderAll({
   return lines.join("\n");
 }
 
+const TRAIN_NAME = /^\d{4}\.\d{2}\.\d{2}$/;
+
 async function mainAll(octokit, repository) {
   const dryRun = core.getInput("dry-run") === "true";
   const { oss } = repositoriesOf(repository);
-  const { results, totals } = await syncAll(
+  const train = core.getInput("release-train");
+  if (train && !TRAIN_NAME.test(train)) {
+    throw new Error(
+      `The input release-train is the branch of a train, 2026.11.19, and not "${train}"`,
+    );
+  }
+  if (!train && core.getInput("milestones")) {
+    throw new Error("The input milestones needs the input release-train");
+  }
+  const project = core.getInput("project") || oss.split("/")[1];
+  const trainRepository =
+    core.getInput("release-train-repository") || "spring-io/release-train";
+  const dispatch = core.getInput("dispatch") !== "false";
+  const { results, only } = await syncAll(
     {
       repository,
-      project: core.getInput("project") || oss.split("/")[1],
-      trainRepository:
-        core.getInput("release-train-repository") || "spring-io/release-train",
-      dispatch: core.getInput("dispatch") !== "false",
+      project,
+      trainRepository,
+      dispatch,
       dryRun,
+      train,
+      versions: parseVersions(core.getInput("milestones")),
     },
     { octokit, log: (line) => core.info(line) },
   );
   // all the releases are built again, as the nightly run does: the trains may have new dependencies
-  // (`dispatch` false runs nothing)
-  const { results: rebuilds } =
-    core.getInput("dispatch") === "false"
-      ? { results: [] }
-      : await rebuildReleases(
+  // (`dispatch` false runs nothing). A release that is moved into a train builds its own only.
+  // A branch has the dependency updates of the train that it was built against, which is why a
+  // release in another train is built again, and that run joins it.
+  const { results: rebuilds } = !dispatch
+    ? { results: [] }
+    : await rebuildReleases(
+        {
+          repositories: repositoriesOf(repository),
+          project,
+          trainRepository,
+          dryRun,
+          ...(train && { only }),
+        },
+        { octokit, log: (line) => core.info(line) },
+      );
+  // The release workflow wrote the lines of the milestones that it built. Whatever joined is
+  // written now: the hotfixes got their due date at the start, and have their line now.
+  const notes = [];
+  if (train && dispatch) {
+    if (dryRun) {
+      notes.push(
+        "The Release Train lines of the releases and their hotfixes are written after the rebuild, in the same run",
+      );
+    } else {
+      for (const result of results) {
+        const { actions, events } = await syncMilestone(
           {
-            repositories: repositoriesOf(repository),
-            project: core.getInput("project") || oss.split("/")[1],
-            trainRepository:
-              core.getInput("release-train-repository") ||
-              "spring-io/release-train",
-            dryRun,
+            repository: result.repository,
+            milestone: result.title,
+            project,
+            trainRepository,
+            dispatch,
+            rebuild: false,
           },
           { octokit, log: (line) => core.info(line) },
         );
+        result.actions.push(...actions);
+        result.events.push(...events);
+      }
+    }
+  }
   core.setOutput("skipped", "false");
   core.setOutput(
     "changed",
@@ -141,7 +193,16 @@ async function mainAll(octokit, repository) {
         rebuilds.some((r) => r.result === "rebuilt"),
     ),
   );
-  addSummary(renderAll({ repository, dryRun, results, totals, rebuilds }));
+  addSummary(
+    renderAll({
+      repository,
+      dryRun,
+      results,
+      totals: totalsOf(results),
+      rebuilds,
+      notes,
+    }),
+  );
   const failed = rebuilds.filter((r) => r.result === "failed");
   if (failed.length > 0) {
     throw new Error(
@@ -150,10 +211,47 @@ async function mainAll(octokit, repository) {
   }
 }
 
+/**
+ * Only whether the edit is to be left alone, for a job that runs before the one that does the
+ * work: it needs no place in the queue of that one, and writes nothing (the ! stays).
+ */
+async function mainCheck(octokit, repository) {
+  const title = core.getInput("milestone");
+  if (!title) {
+    core.setOutput("skipped", "false");
+    return;
+  }
+  const verdict = await verdictOf(octokit, {
+    repository,
+    milestone: title,
+    sender: core.getInput("sender"),
+  });
+  core.setOutput("skipped", String(verdict.skip));
+  if (verdict.skip) {
+    core.info(
+      `${core.getInput("sender")} made the edit of ${title}, and is the user of the token: it is the edit of this handler, so it is left alone (a description that starts with ! asks for it)`,
+    );
+    addSummary(
+      `Skipped: the edit of ${title} was made by the user of the token\n`,
+    );
+  }
+}
+
 export async function main() {
   const repository = core.getInput("repository", { required: true });
   const octokit = createOctokit({ token: core.getInput("token") });
   const title = core.getInput("milestone");
+  if (core.getInput("check-only") === "true") {
+    return mainCheck(octokit, repository);
+  }
+  if (
+    title &&
+    (core.getInput("release-train") || core.getInput("milestones"))
+  ) {
+    throw new Error(
+      "The inputs release-train and milestones are for a run with no milestone: it moves the current releases into a train",
+    );
+  }
   // no milestone is all of them
   if (!title) {
     return mainAll(octokit, repository);

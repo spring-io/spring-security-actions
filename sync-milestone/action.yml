@@ -21,6 +21,16 @@ inputs:
     description: "The release train repository (owner/repo)"
     required: false
     default: "spring-io/release-train"
+  release-train:
+    description: "The branch of a release train, 2026.12.17, to move the current releases into (only with no `milestone`): the release that each frozen embargoed branch builds now, and each long-term support one, with their commercial milestones and hotfixes, never the next release of an active branch. The train must exist. The due dates and lines are set, a release in another train leaves it, and its branches are built again, which joins the new train: a branch has the dependency updates of the train that it was built against."
+    required: false
+  milestones:
+    description: "With `release-train`, the versions to move instead of the current releases, `7.0.10, 7.1.4, 6.5.15`. A hotfix follows its release and is not named."
+    required: false
+  check-only:
+    description: "`true` only says whether the edit is the handler's own and is left alone (the output `skipped`), and writes nothing: for a job that runs before the one that does the work, so that an edit that is left alone does not wait in its queue."
+    required: false
+    default: "false"
   dry-run:
     description: "`true` writes nothing and runs nothing: the summary says what would be done"
     required: false

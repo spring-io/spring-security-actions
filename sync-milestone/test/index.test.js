@@ -73,6 +73,16 @@ describe("verdictOf", () => {
     });
   });
 
+  it("writes nothing, so that the ! is still there for the job that does the work (the check job runs first)", async () => {
+    const octokit = github("!notes");
+    expect(await verdict(octokit, "release-bot")).toMatchObject({
+      skip: false,
+      override: true,
+    });
+    expect(octokit.updates).toEqual([]);
+    expect(octokit.milestones[HOST][0].description).toBe("!notes");
+  });
+
   it("runs for an edit whose description is just !, with nothing after it", async () => {
     expect(await verdict(github("!"), "release-bot")).toEqual({
       skip: false,
