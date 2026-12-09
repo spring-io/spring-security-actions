@@ -43,6 +43,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout
+        with:
+          persist-credentials: false
       - name: Set up JDK << workflow.generator.project.java.versions.primary >>
         uses: spring-io/spring-gradle-build-action
         with:

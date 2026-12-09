@@ -10,6 +10,9 @@ on:
 
 run-name: Merge Dependabot PR ${{ github.ref_name }}
 
+permissions:
+  contents: read
+
 jobs:
   merge-dependabot-pr:
     permissions:
