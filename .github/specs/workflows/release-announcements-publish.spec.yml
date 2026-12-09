@@ -16,8 +16,9 @@ jobs:
     name: Publish Release Announcements
     permissions:
       actions: write
-      contents: read
-      issues: write
+      contents: write
+      issues: read
+      pull-requests: read
     uses: spring-io/spring-security-actions/.github/workflows/release-announcements-publish.yml
     with:
       version: ${{ inputs.version }}

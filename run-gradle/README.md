@@ -49,6 +49,8 @@ The action also installs `usw1-mirrors.gradle` into `~/.gradle/init.d`. It redir
 - Maven Central (`repo.maven.apache.org`, `repo1.maven.org`) goes to `spring-maven-virtual`.
 - The Gradle Plugin Portal (`plugins.gradle.org`) goes to `spring-plugins-gradle-virtual`.
 
+The action does not install it for a pull request whose author is `dependabot[bot]`. Dependabot resolves dependencies from the repositories declared in `dependabot.yml`, so its builds must resolve from those same repositories, and Dependabot cannot authenticate to the mirrors anyway, even when the credentials are present.
+
 It is active only when Artifactory credentials are set, and it does nothing otherwise, so a build without them is not affected. The credentials are the ones that `commercial-repositories.gradle` uses: the Gradle properties `artifactoryUsername` and `artifactoryPassword` (for example from the environment variables `ORG_GRADLE_PROJECT_artifactoryUsername` and `ORG_GRADLE_PROJECT_artifactoryPassword`, or `-P`), falling back to the environment variables `COMMERCIAL_REPO_USERNAME` and `COMMERCIAL_REPO_PASSWORD`. With only one of the two, it does nothing. When it is active it logs a line, and with `--info` a line for each repository that it redirects. It never logs the credentials. The `releaseChannel` plays no part.
 
 Every other repository (`repo.spring.io`, `shibboleth`, `Node.js`, ...) is left as the build declares it, and so are the repositories to publish to.

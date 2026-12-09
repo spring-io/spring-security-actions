@@ -35,18 +35,21 @@ run-name: "${{ inputs.tag || github.ref_name }}: Publish Tag${{ github.event_nam
         default: true
         type: boolean
 
-# The reusable workflow has jobs that need more than read access (the docs are deployed by
-# dispatching a workflow, the release notes create the GitHub release), and a called workflow cannot
-# be given more than its caller has: with less, the run fails at startup.
 permissions:
-  actions: write
-  contents: write
-  issues: read
-  pull-requests: read
+  contents: read
 
 jobs:
   publish-tag:
     name: Publish tag
+    # The reusable workflow has jobs that need more than read access (the docs are deployed by
+    # dispatching a workflow, the release notes create the GitHub release), and a called workflow
+    # cannot be given more than its caller has: with less, the run fails at startup. So the write
+    # access is given to this job only, and not to the other jobs of the workflow.
+    permissions:
+      actions: write
+      contents: write
+      issues: read
+      pull-requests: read
     uses: spring-io/spring-security-actions/.github/workflows/publish-tag.yml
     with:
       tag: ${{ inputs.tag || github.ref_name }}
