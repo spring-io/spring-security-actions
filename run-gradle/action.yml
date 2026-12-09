@@ -10,12 +10,21 @@ inputs:
 runs:
   using: "composite"
   steps:
-    - name: Add init scripts
+    - name: Add Internal CI Init Script
       shell: bash
       run: |
         mkdir -p "$HOME/.gradle/init.d"
         cp "$GITHUB_ACTION_PATH/commercial-repositories.gradle" "$HOME/.gradle/init.d/commercial-repositories.gradle"
+    - name: Add Maven Mirrors Init Script
+      if: github.event.pull_request.user.login != 'dependabot[bot]'
+      shell: bash
+      run: |
+        mkdir -p "$HOME/.gradle/init.d"
         cp "$GITHUB_ACTION_PATH/usw1-mirrors.gradle" "$HOME/.gradle/init.d/usw1-mirrors.gradle"
+    - name: Add Project Init Scripts
+      shell: bash
+      run: |
+        mkdir -p "$HOME/.gradle/init.d"
         if [ -d "gradle/init.d" ]; then
           cp gradle/init.d/*.gradle "$HOME/.gradle/init.d/"
         fi
