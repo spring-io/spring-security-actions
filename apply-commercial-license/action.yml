@@ -1,5 +1,5 @@
 name: "apply-commercial-license"
-description: "Changes a git repository to the commercial license: the Broadcom license header in place of the Apache one in the source files, one year for the project, etc/checkstyle/header.txt if it has one, the commercial license in place of the LICENSE* file, and the Broadcom license in the POM. For a hotfix, which is the only release that is commercial"
+description: "Changes a git repository to the commercial license: the Broadcom license header in place of the Apache one in the source files, one year for the project, etc/checkstyle/header.txt if it has one, the commercial license in place of the LICENSE file, the commercial NOTICE in place of the NOTICE file, and the Broadcom license in the POM. For a hotfix, which is the only release that is commercial"
 
 inputs:
   path:
@@ -12,8 +12,14 @@ inputs:
   license-file:
     description: "The license to copy. The commercial license that is bundled with this action by default"
     required: false
+  notice-file:
+    description: "The NOTICE to write as it is, instead of making the commercial one from the NOTICE of the project. It is written even if the project has no NOTICE"
+    required: false
+  notice-target:
+    description: "The path in the repository of the NOTICE to change, or to write. By default the NOTICE file of the root that git tracks, with any case and any extension or none (NOTICE, notice, Notice.txt)"
+    required: false
   license-target:
-    description: "The path in the repository where the license is written. By default the LICENSE* file of the root that git tracks (LICENSE, LICENSE.txt, LICENSE.md), or LICENSE.txt if there is none. A link is written through to the file that it points to"
+    description: "The path in the repository where the license is written. By default the LICENSE file of the root that git tracks, with any case and any extension or none (LICENSE, license, License.md, LICENSE.txt), or LICENSE.txt if there is none. A link is written through to the file that it points to"
     required: false
   header-files:
     description: "The files whose Apache header is changed, as git pathspecs separated by spaces or lines. By default *.java *.aj *.groovy *.kt *.js *.gradle *.gradle.kts *.properties *.xml *.tld"
@@ -29,6 +35,8 @@ outputs:
     description: "How many of them are Java files"
   license:
     description: "true if the license was changed"
+  notice:
+    description: "true if the NOTICE was changed"
   pom-license:
     description: "true if the script that sets the license of the POM, or the line of the root build file that applies it, was written"
   year:

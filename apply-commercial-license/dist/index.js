@@ -28631,7 +28631,9 @@ __nccwpck_require__.d(__webpack_exports__, {
   KH: () => (/* binding */ LICENSE_SCRIPT),
   W4: () => (/* binding */ applyCommercialLicense),
   MF: () => (/* binding */ licenseTargetOf),
-  iW: () => (/* binding */ main)
+  iW: () => (/* binding */ main),
+  nB: () => (/* binding */ noticeTargetOf),
+  XL: () => (/* binding */ rootFilesNamed)
 });
 
 ;// CONCATENATED MODULE: external "node:fs"
@@ -31863,6 +31865,17 @@ function checkstyleHeader(year) {
 }
 
 /**
+ * True if the checkstyle header (etc/checkstyle/header.txt) is one of the headers of a
+ * license, with the year of a copyright, and not the pointer of the projects that keep
+ * the copyright and the license in the NOTICE and LICENSE files of the root ("Copyright
+ * and licensing information for this source code can be found in the NOTICE and LICENSE
+ * files"). Only the first one is rewritten: the pointer is the same in every repository.
+ */
+function isLegacyCheckstyleHeader(text) {
+  return !text.includes("Copyright and licensing information");
+}
+
+/**
  * The predicate of the files that checkstyle is told to skip completely, by a suppression
  * with checks=".*" in a checkstyle-suppressions.xml (third-party code that is checked in:
  * BCrypt.java). Their headers are not ours to change. A suppression's files is a regular
@@ -31884,6 +31897,111 @@ function suppressedBy(suppressionFiles) {
     }
   }
   return (file) => patterns.some((pattern) => pattern.test(file));
+}
+
+;// CONCATENATED MODULE: ./src/notice.js
+/**
+ * The NOTICE file of the root of a repository, and its rewrite to the commercial one. The
+ * rule is about the shape of the file, not about a project, so that Spring Security,
+ * Spring Session, Spring LDAP, Reactor and Micrometer all work with it:
+ *
+ *   Copyright 2004-present the original author or authors.        <- the copyright paragraph
+ *
+ *   This product includes software developed by the Spring project <- the attribution
+ *   (https://spring.io/).
+ *
+ *   ... anything else (third-party notices)                        <- kept as it is
+ *
+ * becomes
+ *
+ *   Copyright 2004-present Broadcom Inc. and/or its subsidiaries. All Rights Reserved.
+ *
+ *   This product is derived from open-source software developed by
+ *   the Spring project (https://spring.io/).
+ *   Copyright 2004-present the original author or authors.
+ *
+ *   ... anything else, byte for byte
+ *
+ * The year is the first year of the copyright of the project, never the present one, so
+ * the file does not change every year. The blank lines are kept as they were.
+ */
+
+const notice_BROADCOM = "Broadcom Inc. and/or its subsidiaries";
+
+const ATTRIBUTION = /^This product includes software developed by\b/;
+const DERIVED =
+  "This product is derived from open-source software developed by";
+
+/** True if the text has the Broadcom copyright already, so it is the commercial one. */
+function isCommercialNotice(text) {
+  return text.includes(notice_BROADCOM);
+}
+
+function broadcomNoticeLine(year) {
+  return `Copyright ${year}-present ${notice_BROADCOM}. All Rights Reserved.`;
+}
+
+/**
+ * True if the first paragraph of the text is a copyright line with a year: the NOTICE of a
+ * project that has moved its copyright there. The old notice.txt of Spring Security (the
+ * text of section 4(d) of the Apache License) is not, and has nothing to make a commercial
+ * one from.
+ */
+function hasCopyrightParagraph(text) {
+  const paragraph = text
+    .replace(/\r\n/g, "\n")
+    .split(/\n{2,}/)
+    .find((part) => part.trim() !== "");
+  return (
+    paragraph !== undefined &&
+    paragraph
+      .split("\n")
+      .some((line) => /^\s*Copyright\b/i.test(line) && /\b\d{4}\b/.test(line))
+  );
+}
+
+/**
+ * The commercial notice of the notice of an open-source project. It throws, saying to give
+ * the notice, if the notice has no copyright paragraph or no attribution to build it from.
+ * The line endings are kept.
+ */
+function commercialNotice(text) {
+  const eol = text.includes("\r\n") ? "\r\n" : "\n";
+  // alternating: paragraph, the blank lines after it, paragraph, ...
+  const parts = text.replace(/\r\n/g, "\n").split(/(\n{2,})/);
+
+  const first = parts.findIndex((part, i) => i % 2 === 0 && part.trim() !== "");
+  const lines = first < 0 ? [] : parts[first].split("\n");
+  const copyright = lines.find((line) => /^\s*Copyright\b/i.test(line));
+  const year = copyright && /\b(\d{4})\b/.exec(copyright)?.[1];
+  if (!year) {
+    throw new Error(
+      "The NOTICE has no paragraph that starts with a copyright line with a year, to take the year of the project from: give the input notice-file",
+    );
+  }
+  const attribution = parts.findIndex(
+    (part, i) => i % 2 === 0 && i > first && ATTRIBUTION.test(part.trim()),
+  );
+  if (attribution < 0) {
+    throw new Error(
+      'The NOTICE has no paragraph that starts with "This product includes software developed by": give the input notice-file',
+    );
+  }
+
+  const original = lines.map((line) => line.trim()).filter(Boolean);
+  const body = parts[attribution];
+  const trailing = /\s*$/.exec(body)[0];
+  const rest = body
+    .trim()
+    .replace(ATTRIBUTION, "")
+    .split(/\s+/)
+    .filter(Boolean)
+    .join(" ");
+  const derived = [DERIVED, rest, ...original].filter(Boolean).join("\n");
+
+  parts[first] = broadcomNoticeLine(year) + /\s*$/.exec(parts[first])[0];
+  parts[attribution] = derived + trailing;
+  return parts.join("").replace(/\n/g, eol);
 }
 
 ;// CONCATENATED MODULE: ./src/run.js
@@ -31940,6 +32058,7 @@ async function execute(action) {
 
 
 
+
 /**
  * The files whose header is changed, as git pathspecs: the sources of the Spring projects
  * (Java, AspectJ, Groovy, Kotlin, the JavaScript of Spring Security, and the build files),
@@ -31977,43 +32096,95 @@ const BUNDLED_LICENSE = BUNDLED("LICENSE.txt");
 // The script that sets the license of the POM, which is bundled the same way
 const BUNDLED_LICENSE_SCRIPT = BUNDLED("broadcom-license.gradle");
 
+/** The path that is given, inside the repository, relative to it, or an error. */
+function insideRepository(directory, given, what) {
+  const full = external_node_path_namespaceObject.resolve(directory, given);
+  const relative = external_node_path_namespaceObject.relative(external_node_path_namespaceObject.resolve(directory), full);
+  if (
+    relative === "" ||
+    relative.startsWith("..") ||
+    external_node_path_namespaceObject.isAbsolute(relative)
+  ) {
+    throw new Error(`The ${what} target ${given} is not in the repository`);
+  }
+  return relative.split(external_node_path_namespaceObject.sep).join("/");
+}
+
 /**
- * The path of the license in the repository, relative to it. It is the given one, or the
- * file of the root of the repository that git tracks and that is named LICENSE*
- * (LICENSE, LICENSE.txt, LICENSE.md): the license of a module that is deeper is not it.
- * With several, LICENSE and then LICENSE.txt are preferred, and with no other choice it
- * fails and says to give the path. With none, it is LICENSE.txt, which is made.
+ * The files of the root of the repository that git tracks and that are named for a base
+ * (LICENSE, NOTICE): the base with any case, and with an extension or without one, so
+ * LICENSE, license, License.md and LICENSE.txt, but not LICENSE-APACHE or LICENSES. The
+ * ones of a module that is deeper are not the ones of the project.
  */
-function licenseTargetOf(directory, given = "") {
-  if (given) {
-    const full = external_node_path_namespaceObject.resolve(directory, given);
-    const relative = external_node_path_namespaceObject.relative(external_node_path_namespaceObject.resolve(directory), full);
-    if (
-      relative === "" ||
-      relative.startsWith("..") ||
-      external_node_path_namespaceObject.isAbsolute(relative)
-    ) {
-      throw new Error(`The license target ${given} is not in the repository`);
-    }
-    return relative.split(external_node_path_namespaceObject.sep).join("/");
-  }
-  const found = git(directory, "ls-files", "-z", "--", ":(glob)LICENSE*")
+function rootFilesNamed(directory, base) {
+  const name = new RegExp(`^${base}(\\.[^./]+)?$`, "i");
+  return git(directory, "ls-files", "-z")
     .split("\0")
-    .filter(Boolean);
-  if (found.length === 0) {
-    return "LICENSE.txt";
-  }
-  for (const preferred of ["LICENSE", "LICENSE.txt"]) {
-    if (found.includes(preferred)) {
-      return preferred;
-    }
+    .filter((file) => file && !file.includes("/") && name.test(file));
+}
+
+/**
+ * Which of the files that were found is the one. In this order: base, base.txt, a name
+ * that is the base with any case and no extension, and one that has .txt with any case.
+ * With no one of them and several, it fails, and says to give the path (the input).
+ */
+function preferredRootFile(found, base, input, plural) {
+  const withExtension = (extension) =>
+    found.find(
+      (file) => file.toLowerCase() === `${base}${extension}`.toLowerCase(),
+    );
+  const choices = [
+    found.find((file) => file === base),
+    found.find((file) => file === `${base}.txt`),
+    withExtension(""),
+    withExtension(".txt"),
+  ];
+  const chosen = choices.find(Boolean);
+  if (chosen) {
+    return chosen;
   }
   if (found.length === 1) {
     return found[0];
   }
   throw new Error(
-    `The repository has several licenses (${found.join(", ")}): give the one to replace as the input license-target`,
+    `The repository has several ${plural} (${found.join(", ")}): give the one to replace as the input ${input}`,
   );
+}
+
+/**
+ * The path of the license in the repository, relative to it. It is the given one, or the
+ * file of the root of the repository that git tracks and that is named LICENSE, with any
+ * case and any extension or none (see rootFilesNamed): the license of a module that is
+ * deeper is not it. With several, LICENSE and then LICENSE.txt are preferred, and with no
+ * other choice it fails and says to give the path. With none, it is LICENSE.txt, which is
+ * made.
+ */
+function licenseTargetOf(directory, given = "") {
+  if (given) {
+    return insideRepository(directory, given, "license");
+  }
+  const found = rootFilesNamed(directory, "LICENSE");
+  if (found.length === 0) {
+    return "LICENSE.txt";
+  }
+  return preferredRootFile(found, "LICENSE", "license-target", "licenses");
+}
+
+/**
+ * The path of the NOTICE in the repository, relative to it: the given one, or the file of
+ * the root that is named NOTICE like licenseTargetOf does it. It is "" if there is none:
+ * a NOTICE is not made, because a project that has none (the projects that have not
+ * moved their copyright to it) has nothing to make the commercial one from.
+ */
+function noticeTargetOf(directory, given = "") {
+  if (given) {
+    return insideRepository(directory, given, "notice");
+  }
+  const found = rootFilesNamed(directory, "NOTICE");
+  if (found.length === 0) {
+    return "";
+  }
+  return preferredRootFile(found, "NOTICE", "notice-target", "notices");
 }
 
 /**
@@ -32111,6 +32282,59 @@ function applyPomLicense(directory, scriptFile, log) {
 }
 
 /**
+ * What the NOTICE of the commercial repository is, worked out before anything is changed so
+ * that a notice that cannot be made fails first: { target, text } with the text that the
+ * file is to have, or undefined if there is nothing to do. It is the given notice file, if
+ * there is one, and then it is written even if the project has none. Otherwise it is made
+ * from the NOTICE of the project, if it has one and it is not the commercial one already.
+ */
+function noticeOf(directory, noticeFile, noticeTarget, log) {
+  if (noticeFile) {
+    if (!external_node_fs_namespaceObject.existsSync(noticeFile)) {
+      throw new Error(`The notice does not exist: ${noticeFile}`);
+    }
+    const target = noticeTargetOf(directory, noticeTarget) || "NOTICE";
+    return {
+      target: writableLicense(directory, target),
+      text: external_node_fs_namespaceObject.readFileSync(noticeFile, "utf8"),
+    };
+  }
+  const target = noticeTargetOf(directory, noticeTarget);
+  const full = target && external_node_path_namespaceObject.join(directory, target);
+  if (!full || !external_node_fs_namespaceObject.existsSync(full)) {
+    return undefined;
+  }
+  const real = writableLicense(directory, target);
+  const text = external_node_fs_namespaceObject.readFileSync(external_node_path_namespaceObject.join(directory, real), "utf8");
+  if (isCommercialNotice(text)) {
+    return undefined;
+  }
+  // a file that is called NOTICE but is not the notice of a project that has its copyright
+  // there (the notice.txt of the old layout) is not changed, unless it was asked for
+  if (!noticeTarget && !hasCopyrightParagraph(text)) {
+    log(`${target}: left alone, it does not start with a copyright line`);
+    return undefined;
+  }
+  return { target: real, text: commercialNotice(text) };
+}
+
+/** Writes the notice if it is not what the file has. It tells if it was changed. */
+function writeNotice(directory, notice, log) {
+  if (!notice) {
+    return false;
+  }
+  const full = external_node_path_namespaceObject.join(directory, notice.target);
+  const had = external_node_fs_namespaceObject.existsSync(full);
+  if (had && external_node_fs_namespaceObject.readFileSync(full, "utf8") === notice.text) {
+    return false;
+  }
+  external_node_fs_namespaceObject.mkdirSync(external_node_path_namespaceObject.dirname(full), { recursive: true });
+  external_node_fs_namespaceObject.writeFileSync(full, notice.text);
+  log(`${notice.target}: the commercial notice${had ? "" : " (it had none)"}`);
+  return true;
+}
+
+/**
  * Changes the files of a git repository to the commercial ones, which is only done for a
  * hotfix (or for the code that becomes long-term support): the license header of the
  * source files (headerFiles) in one canonical shape with one year for the project, the
@@ -32127,6 +32351,8 @@ function applyCommercialLicense({
   licenseFile = BUNDLED_LICENSE,
   licenseScript = BUNDLED_LICENSE_SCRIPT,
   licenseTarget = "",
+  noticeFile = "",
+  noticeTarget = "",
   headerFiles = DEFAULT_HEADER_FILES,
   year = "",
   commitMessage = "",
@@ -32141,6 +32367,7 @@ function applyCommercialLicense({
     licenseTargetOf(directory, licenseTarget),
   );
   rootBuildFileOf(directory);
+  const notice = noticeOf(directory, noticeFile, noticeTarget, log);
 
   const tracked = (...pathspecs) =>
     pathspecs.length === 0
@@ -32166,7 +32393,12 @@ function applyCommercialLicense({
     });
     if (found.length > 0) {
       canonical = String(Math.min(...found));
-    } else if (!external_node_fs_namespaceObject.existsSync(checkstyleFile)) {
+    } else if (
+      !external_node_fs_namespaceObject.existsSync(checkstyleFile) ||
+      !isLegacyCheckstyleHeader(external_node_fs_namespaceObject.readFileSync(checkstyleFile, "utf8"))
+    ) {
+      // nothing is to be written with a year: a project that has the pointer header in the
+      // files and in checkstyle has its copyright in the NOTICE, and no header has a year
       canonical = "";
     } else {
       throw new Error(
@@ -32206,9 +32438,19 @@ function applyCommercialLicense({
     log(`${target}: the commercial license${had ? "" : " (it had none)"}`);
   }
 
+  const noticeChanged = writeNotice(directory, notice, log);
+  if (noticeChanged) {
+    changed.push(notice.target);
+  }
+
   // The checkstyle header is only written if the project has one: not every project
-  // checks the headers (Spring Security Kerberos does not).
-  if (canonical && external_node_fs_namespaceObject.existsSync(checkstyleFile)) {
+  // checks the headers (Spring Security Kerberos does not). And not if it is the pointer
+  // to the NOTICE and LICENSE files, which is the same in the commercial repository.
+  if (
+    canonical &&
+    external_node_fs_namespaceObject.existsSync(checkstyleFile) &&
+    isLegacyCheckstyleHeader(external_node_fs_namespaceObject.readFileSync(checkstyleFile, "utf8"))
+  ) {
     const header = checkstyleHeader(canonical);
     if (external_node_fs_namespaceObject.readFileSync(checkstyleFile, "utf8") !== header) {
       external_node_fs_namespaceObject.writeFileSync(checkstyleFile, header);
@@ -32245,6 +32487,7 @@ function applyCommercialLicense({
     headers,
     java,
     license: changed.includes(target),
+    notice: noticeChanged,
     pom: pom.length > 0,
     year: canonical,
     commit,
@@ -32259,17 +32502,20 @@ async function main() {
     directory: getInput("path") || ".",
     licenseFile: getInput("license-file") || BUNDLED_LICENSE,
     licenseTarget: getInput("license-target"),
+    noticeFile: getInput("notice-file"),
+    noticeTarget: getInput("notice-target"),
     headerFiles: headerFiles.length > 0 ? headerFiles : DEFAULT_HEADER_FILES,
     year: getInput("year"),
     commitMessage: getInput("commit-message"),
     log: (line) => info(line),
   });
   info(
-    `${result.headers} headers and ${result.license ? "the license" : "no license"} changed, year ${result.year || "none"}`,
+    `${result.headers} headers, ${result.license ? "the license" : "no license"} and ${result.notice ? "the notice" : "no notice"} changed, year ${result.year || "none"}`,
   );
   setOutput("headers", String(result.headers));
   setOutput("java-files", String(result.java));
   setOutput("license", String(result.license));
+  setOutput("notice", String(result.notice));
   setOutput("pom-license", String(result.pom));
   setOutput("year", result.year);
   setOutput("changed", JSON.stringify(result.changed));
@@ -32288,4 +32534,6 @@ var __webpack_exports__LICENSE_SCRIPT = __webpack_exports__.KH;
 var __webpack_exports__applyCommercialLicense = __webpack_exports__.W4;
 var __webpack_exports__licenseTargetOf = __webpack_exports__.MF;
 var __webpack_exports__main = __webpack_exports__.iW;
-export { __webpack_exports__BUNDLED_LICENSE as BUNDLED_LICENSE, __webpack_exports__BUNDLED_LICENSE_SCRIPT as BUNDLED_LICENSE_SCRIPT, __webpack_exports__CHECKSTYLE_HEADER as CHECKSTYLE_HEADER, __webpack_exports__DEFAULT_HEADER_FILES as DEFAULT_HEADER_FILES, __webpack_exports__LICENSE_SCRIPT as LICENSE_SCRIPT, __webpack_exports__applyCommercialLicense as applyCommercialLicense, __webpack_exports__licenseTargetOf as licenseTargetOf, __webpack_exports__main as main };
+var __webpack_exports__noticeTargetOf = __webpack_exports__.nB;
+var __webpack_exports__rootFilesNamed = __webpack_exports__.XL;
+export { __webpack_exports__BUNDLED_LICENSE as BUNDLED_LICENSE, __webpack_exports__BUNDLED_LICENSE_SCRIPT as BUNDLED_LICENSE_SCRIPT, __webpack_exports__CHECKSTYLE_HEADER as CHECKSTYLE_HEADER, __webpack_exports__DEFAULT_HEADER_FILES as DEFAULT_HEADER_FILES, __webpack_exports__LICENSE_SCRIPT as LICENSE_SCRIPT, __webpack_exports__applyCommercialLicense as applyCommercialLicense, __webpack_exports__licenseTargetOf as licenseTargetOf, __webpack_exports__main as main, __webpack_exports__noticeTargetOf as noticeTargetOf, __webpack_exports__rootFilesNamed as rootFilesNamed };

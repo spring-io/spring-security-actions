@@ -8,6 +8,7 @@ import {
   BUNDLED_LICENSE_SCRIPT,
 } from "../src/index.js";
 import { createRepo, git } from "./support/git-repo.js";
+import { commercialNotice } from "../src/notice.js";
 import { runAction } from "./support/run-action.js";
 
 const APACHE = `/*
@@ -460,7 +461,7 @@ describe("applyCommercialLicense, where the license is", () => {
   it("fails, and changes nothing, if there are several and none is the usual one", () => {
     const directory = project({
       "LICENSE.md": OSS_LICENSE,
-      "LICENSE-APACHE": OSS_LICENSE,
+      "license.adoc": OSS_LICENSE,
       "A.java": APACHE + BODY,
     });
     expect(() => applyCommercialLicense({ directory })).toThrow(
@@ -591,3 +592,242 @@ describe.each([["src/index.js"], ["dist/index.js"]])(
     });
   },
 );
+
+const JBCRYPT = `This product includes jBCrypt (org.springframework.security.crypto.bcrypt.BCrypt):
+
+
+Copyright (c) 2006 Damien Miller <djm@mindrot.org>
+
+
+Permission to use, copy, modify, and distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+`;
+const SECURITY_NOTICE = `Copyright 2004-present the original author or authors.
+
+
+This product includes software developed by the Spring project
+(https://spring.io/).
+
+
+
+
+${JBCRYPT}`;
+const SECURITY_COMMERCIAL = `Copyright 2004-present Broadcom Inc. and/or its subsidiaries. All Rights Reserved.
+
+
+This product is derived from open-source software developed by
+the Spring project (https://spring.io/).
+Copyright 2004-present the original author or authors.
+
+
+
+
+${JBCRYPT}`;
+
+describe("the commercial notice", () => {
+  it("changes the top of the notice of Spring Security, and keeps the rest byte for byte", () => {
+    expect(commercialNotice(SECURITY_NOTICE)).toBe(SECURITY_COMMERCIAL);
+  });
+
+  it("is the same rule for the notice of another project, with another holder", () => {
+    const reactor = `Copyright 2013-present VMware, Inc. or its affiliates, All Rights Reserved.
+
+This product includes software developed by Project Reactor
+(https://projectreactor.io/).
+`;
+    expect(commercialNotice(reactor))
+      .toBe(`Copyright 2013-present Broadcom Inc. and/or its subsidiaries. All Rights Reserved.
+
+This product is derived from open-source software developed by
+Project Reactor (https://projectreactor.io/).
+Copyright 2013-present VMware, Inc. or its affiliates, All Rights Reserved.
+`);
+  });
+
+  it("keeps every line of the copyright paragraph, and a notice with no third-party part", () => {
+    const text = `Copyright 2017-present VMware, Inc.
+Copyright 2019 Someone Else
+
+This product includes software developed by the Micrometer project
+(https://micrometer.io/).`;
+    expect(commercialNotice(text))
+      .toBe(`Copyright 2017-present Broadcom Inc. and/or its subsidiaries. All Rights Reserved.
+
+This product is derived from open-source software developed by
+the Micrometer project (https://micrometer.io/).
+Copyright 2017-present VMware, Inc.
+Copyright 2019 Someone Else`);
+  });
+
+  it("keeps the line endings", () => {
+    const crlf = SECURITY_NOTICE.replace(/\n/g, "\r\n");
+    expect(commercialNotice(crlf)).toBe(
+      SECURITY_COMMERCIAL.replace(/\n/g, "\r\n"),
+    );
+  });
+
+  it("fails, and says to give the notice, if it has no copyright or no attribution", () => {
+    expect(() => commercialNotice("Hello\n")).toThrow("notice-file");
+    expect(() =>
+      commercialNotice("Copyright 2004-present the authors.\n\nOther.\n"),
+    ).toThrow("notice-file");
+  });
+});
+
+describe("applyCommercialLicense, with a NOTICE and the files of a project that has moved its copyright there", () => {
+  const bundled = fs.readFileSync(BUNDLED_LICENSE, "utf8");
+  const POINTER = `/*
+ * Copyright and licensing information for this source code can be found in
+ * the NOTICE and LICENSE files distributed with this project.
+ */`;
+  const POINTER_CHECKSTYLE =
+    "^\\Q/*\\E$\n^\\Q * Copyright and licensing information for this source code can be found in\\E$\n";
+
+  it("changes the license and the notice, and no source file and no checkstyle header, and needs no year", () => {
+    const directory = project({
+      LICENSE: OSS_LICENSE,
+      NOTICE: SECURITY_NOTICE,
+      "etc/checkstyle/header.txt": POINTER_CHECKSTYLE,
+      "A.java": POINTER + BODY,
+    });
+    const result = applyCommercialLicense({ directory });
+    expect(result.headers).toBe(0);
+    expect(result.notice).toBe(true);
+    expect(result.year).toBe("");
+    expect(licensesOf(result.changed).sort()).toEqual(["LICENSE", "NOTICE"]);
+    expect(read(directory, "NOTICE")).toBe(SECURITY_COMMERCIAL);
+    expect(read(directory, "A.java")).toBe(POINTER + BODY);
+    expect(read(directory, "etc/checkstyle/header.txt")).toBe(
+      POINTER_CHECKSTYLE,
+    );
+  });
+
+  it("changes nothing the second time", () => {
+    const directory = project({
+      LICENSE: OSS_LICENSE,
+      NOTICE: SECURITY_NOTICE,
+    });
+    applyCommercialLicense({ directory });
+    const again = applyCommercialLicense({ directory });
+    expect(again.notice).toBe(false);
+    expect(licensesOf(again.changed)).toEqual([]);
+  });
+
+  it.each(["NOTICE", "notice", "Notice.txt", "NOTICE.md", "notice.TXT"])(
+    "finds the notice that is called %s",
+    (name) => {
+      const directory = project({ [name]: SECURITY_NOTICE });
+      const result = applyCommercialLicense({ directory });
+      expect(result.notice).toBe(true);
+      expect(read(directory, name)).toBe(SECURITY_COMMERCIAL);
+    },
+  );
+
+  it.each(["license", "License.md", "license.TXT", "LICENSE.adoc"])(
+    "finds the license that is called %s, and makes no other",
+    (name) => {
+      const directory = project({ [name]: OSS_LICENSE });
+      const result = applyCommercialLicense({ directory });
+      expect(licensesOf(result.changed)).toEqual([name]);
+      expect(read(directory, name)).toBe(bundled);
+      expect(
+        fs.readdirSync(directory).filter((f) => /^license/i.test(f)),
+      ).toEqual([name]);
+    },
+  );
+
+  it("does not take LICENSE-APACHE, LICENSES or the files of a module for the license or the notice", () => {
+    const directory = project({
+      "LICENSE-APACHE": OSS_LICENSE,
+      "NOTICE-OLD": "x\n",
+      "module/NOTICE": SECURITY_NOTICE,
+    });
+    const result = applyCommercialLicense({ directory });
+    expect(licensesOf(result.changed)).toEqual(["LICENSE.txt"]);
+    expect(result.notice).toBe(false);
+    expect(read(directory, "LICENSE-APACHE")).toBe(OSS_LICENSE);
+    expect(read(directory, "module/NOTICE")).toBe(SECURITY_NOTICE);
+  });
+
+  it("prefers NOTICE, then NOTICE.txt, and fails if there are several and none is the usual one", () => {
+    const directory = project({ "NOTICE.md": "a", "notice.adoc": "b" });
+    expect(() => applyCommercialLicense({ directory })).toThrow(
+      "input notice-target",
+    );
+    const other = project({
+      "NOTICE.txt": SECURITY_NOTICE,
+      "NOTICE.md": SECURITY_NOTICE,
+    });
+    expect(applyCommercialLicense({ directory: other }).changed).toContain(
+      "NOTICE.txt",
+    );
+  });
+
+  it("makes no notice if the project has none", () => {
+    const directory = project({ "A.txt": "a" });
+    const result = applyCommercialLicense({ directory });
+    expect(result.notice).toBe(false);
+    expect(fs.existsSync(path.join(directory, "NOTICE"))).toBe(false);
+  });
+
+  it("leaves alone the old notice.txt, which has no copyright of the project, and says so", () => {
+    const old = `   ======================================================================
+   == NOTICE file corresponding to section 4(d) of the Apache License, ==
+   ======================================================================
+
+   The end-user documentation included with a redistribution, if any,
+   must include the following acknowledgement:
+`;
+    const directory = project({ "notice.txt": old });
+    const lines = [];
+    const result = applyCommercialLicense({
+      directory,
+      log: (line) => lines.push(line),
+    });
+    expect(result.notice).toBe(false);
+    expect(read(directory, "notice.txt")).toBe(old);
+    expect(lines.join("\n")).toContain("notice.txt: left alone");
+  });
+
+  it("fails before it changes anything for a notice that has a copyright but no attribution", () => {
+    const directory = project({
+      LICENSE: OSS_LICENSE,
+      NOTICE: "Copyright 2004-present the authors.\n\nOther.\n",
+    });
+    expect(() => applyCommercialLicense({ directory })).toThrow("notice-file");
+    expect(git(directory, "status", "--porcelain")).toBe("");
+  });
+
+  it("writes the notice that it is given, even if the project has none", () => {
+    const directory = project({ LICENSE: OSS_LICENSE });
+    const given = path.join(os.tmpdir(), `notice-${process.pid}.txt`);
+    fs.writeFileSync(given, "Commercial notice\n");
+    const result = applyCommercialLicense({ directory, noticeFile: given });
+    expect(result.notice).toBe(true);
+    expect(read(directory, "NOTICE")).toBe("Commercial notice\n");
+  });
+
+  it("commits the notice with the rest", () => {
+    const directory = project({
+      LICENSE: OSS_LICENSE,
+      NOTICE: SECURITY_NOTICE,
+    });
+    applyCommercialLicense({ directory, commitMessage: "Commercial" });
+    expect(
+      git(directory, "show", "--name-only", "--format=", "HEAD"),
+    ).toContain("NOTICE");
+  });
+});
+
+describe("applyCommercialLicense, with the headers of the license in the files and a NOTICE", () => {
+  it("does both: the headers get the Broadcom one and the notice is commercial", () => {
+    const directory = project({
+      NOTICE: SECURITY_NOTICE,
+      "A.java": APACHE + BODY,
+    });
+    const result = applyCommercialLicense({ directory });
+    expect(result.headers).toBe(1);
+    expect(result.notice).toBe(true);
+  });
+});
