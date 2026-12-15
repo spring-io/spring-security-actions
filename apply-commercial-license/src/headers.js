@@ -216,6 +216,17 @@ export function checkstyleHeader(year) {
 }
 
 /**
+ * True if the checkstyle header (etc/checkstyle/header.txt) is one of the headers of a
+ * license, with the year of a copyright, and not the pointer of the projects that keep
+ * the copyright and the license in the NOTICE and LICENSE files of the root ("Copyright
+ * and licensing information for this source code can be found in the NOTICE and LICENSE
+ * files"). Only the first one is rewritten: the pointer is the same in every repository.
+ */
+export function isLegacyCheckstyleHeader(text) {
+  return !text.includes("Copyright and licensing information");
+}
+
+/**
  * The predicate of the files that checkstyle is told to skip completely, by a suppression
  * with checks=".*" in a checkstyle-suppressions.xml (third-party code that is checked in:
  * BCrypt.java). Their headers are not ours to change. A suppression's files is a regular
