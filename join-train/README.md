@@ -28,6 +28,8 @@ If the train has not been created (`train-found` is `false`), nothing is joined,
 
 ## Outputs
 
+`outcome`: `joined`, `already-joined`, `join-closed` or `no-train`, so that the caller can write the error of a failed join next to `Release Train Requested:` in the milestone.
+
 `joined`: `true` if the workflow was run, `false` if the release had joined already or the join date has passed (the latter fails the action).
 
 ## Trying it

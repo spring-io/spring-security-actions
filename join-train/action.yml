@@ -41,6 +41,9 @@ outputs:
   joined:
     description: "true if the Join workflow was run, false if the release had joined already, or if the join date of the train has passed (which fails the action)."
 
+  outcome:
+    description: "What happened: `joined`, `already-joined`, `join-closed` (the join date of the train passed: the action fails, and the milestone keeps `Release Train Requested:` with an ERROR line) or `no-train`."
+
 runs:
   using: "node24"
   main: "dist/index.js"
