@@ -222,9 +222,8 @@ describe("the support timeline", () => {
     );
     const line =
       "ERROR: Commercial support of 7.0.x ended on 2027-12-31, before the due date 2028-01-14. Add 'Support Override: <reason>' to join anyway";
-    expect(fix.description).toBe(
-      `Release Train Requested: 2026.11.19\n${line}`,
-    );
+    expect(fix.description).toMatch(/^Release Train Requested: 2026\.11\.19\n/);
+    expect(fix.description).toContain(line);
     expect(errors.map((e) => `${e.title}: ${e.text}`)).toContain(
       `7.0.9.1: ${line}`,
     );
@@ -577,7 +576,8 @@ describe("after the release workflow tried to join", () => {
       "Release Train Requested: 2026.11.19\nERROR: The join date of the Release Train 2026.11.19 (2026-11-05) has passed",
     );
     // the release, and its hotfix, which has a branch
-    expect(errors).toHaveLength(2);
+    // the release, its hotfix (the join date), and the hotfix again: its release cannot join
+    expect(errors).toHaveLength(3);
   });
 
   it("takes the release as joined when the join did not fail", async () => {
@@ -627,5 +627,36 @@ describe("a move to a train that it cannot join", () => {
       github.dispatches.some((d) => d.workflow === "release-train-leave.yml"),
     ).toBe(true);
     expect(oss.description).toBe("Release Train Requested: 2026.12.17");
+  });
+});
+
+describe("a hotfix of a release that cannot join", () => {
+  const line =
+    "ERROR: 7.0.9 cannot join Release Train 2026.11.19 (its milestone says why), so its hotfix 7.0.9.1 cannot join it either";
+
+  it("fails too, with a hotfix that has a branch", async () => {
+    const { fix, sync } = world();
+    const { errors } = await sync({}, { fetch });
+    expect(fix.description).toMatch(/^Release Train Requested: 2026\.11\.19\n/);
+    expect(fix.description).toContain(line);
+    expect(errors.map((e) => `${e.title}: ${e.text}`)).toContain(
+      `7.0.9.1: ${line}`,
+    );
+  });
+
+  it("fails too, with a hotfix that has no branch yet", async () => {
+    const { fix, sync } = world({ branches: ["release/7.0.9"] });
+    const { errors } = await sync({}, { fetch });
+    expect(fix.description).toBe(
+      `Release Train Requested: 2026.11.19\n${line}`,
+    );
+    expect(errors.some((e) => e.title === "7.0.9.1")).toBe(true);
+  });
+
+  it("is not an error when the release can join", async () => {
+    const { fix, sync } = world({ branches: ["release/7.0.9"] });
+    const { errors } = await sync({}, { fetch: open });
+    expect(errors).toEqual([]);
+    expect(fix.description).not.toMatch(/ERROR/);
   });
 });
