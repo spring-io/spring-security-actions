@@ -6,6 +6,10 @@ A release that has joined already (its entry in `train.yml` has `commit-hashes.j
 
 The token needs **Actions: Read and write** on the repository of the release branch (a fine-grained token), or the scope `repo` (a classic token: no `workflow` scope is needed, that one is for changing workflow files). If GitHub refuses the request (the workflow is not on the branch, or the token may not run it), the action fails and says so.
 
+## After the join date
+
+A release cannot join once the join date of the train (`schedule.participation.join` in `train.yml`) has passed. The action dispatches nothing, sets `joined` to `false`, says `Not joined: the join date of the release train 2026.12.17 (2026-12-04) has passed` in the summary, and **fails** with the title `Join date passed`, so that the run is red. The day of the join date itself is still open (dates are UTC), and a train without a join date has no limit. A release that has joined already is still `Already in the release train`, and does not fail.
+
 If the train has not been created (`train-found` is `false`), nothing is joined, and the summary says `Not joined: the release train 2026.12.17 has not been created`.
 
 ## Inputs
@@ -24,7 +28,7 @@ If the train has not been created (`train-found` is `false`), nothing is joined,
 
 ## Outputs
 
-`joined`: `true` if the workflow was run, `false` if the release had joined already.
+`joined`: `true` if the workflow was run, `false` if the release had joined already or the join date has passed (the latter fails the action).
 
 ## Trying it
 

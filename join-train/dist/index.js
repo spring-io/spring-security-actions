@@ -28625,6 +28625,8 @@ var __webpack_exports__ = {};
 // EXPORTS
 __nccwpck_require__.d(__webpack_exports__, {
   $g: () => (/* binding */ JOIN_WORKFLOW),
+  Vu: () => (/* binding */ JoinClosedError),
+  U$: () => (/* binding */ joinDateOf),
   Iz: () => (/* binding */ joinRunsUrl),
   iW: () => (/* binding */ main),
   eF: () => (/* binding */ run),
@@ -36617,6 +36619,30 @@ function table(header, rows) {
 const JOIN_WORKFLOW = "release-train-join.yml";
 
 /**
+ * The join due date of the train (schedule.participation.join) as YYYY-MM-DD, or "" if it
+ * has none. YAML may read a date as a date, so only the day of it is kept.
+ */
+function joinDateOf(train) {
+  const value = train?.schedule?.participation?.join;
+  if (!value) {
+    return "";
+  }
+  const time = new Date(value);
+  return Number.isNaN(time.getTime()) ? "" : time.toISOString().slice(0, 10);
+}
+
+/** The release cannot join: the join date of the train has passed. */
+class JoinClosedError extends TitledError {
+  constructor({ trainBranch, joinDate, project, version }) {
+    super(
+      "Join date passed",
+      `The join date of the release train ${trainBranch} (${joinDate}) has passed, so ${project} ${version} cannot join it`,
+    );
+    this.joinDate = joinDate;
+  }
+}
+
+/**
  * Joins a release of the project to the release train, by running the workflow
  * release-train-join.yml of the project (Release Train - Join) on the release branch. That
  * workflow has the token of the project for the release train, which this one does not
@@ -36629,8 +36655,12 @@ const JOIN_WORKFLOW = "release-train-join.yml";
  * releases.<project>."<version>", has commit-hashes.joined), so a run that is made again
  * does not join twice.
  *
- * It returns { joined: false, reason } or { joined: true }, and does not fail for a
- * release that is not to be joined.
+ * It fails with a JoinClosedError, and dispatches nothing, if the join date of the train
+ * (schedule.participation.join) is before today (UTC). The day of the join date itself is
+ * still open, and a train without a join date has no limit.
+ *
+ * It returns { joined: false, reason } for a release that has joined already, or
+ * { joined: true }.
  */
 async function run(
   {
@@ -36643,11 +36673,15 @@ async function run(
     releaseBranch,
     deploymentDestination,
   },
-  { octokit },
+  { octokit, today = () => new Date().toISOString().slice(0, 10) },
 ) {
   const entry = train?.releases?.[project]?.[version];
   if (entry?.["commit-hashes"]?.joined) {
     return { joined: false, reason: "already-joined" };
+  }
+  const joinDate = joinDateOf(train);
+  if (joinDate && today() > joinDate) {
+    throw new JoinClosedError({ trainBranch, joinDate, project, version });
   }
   const { owner, repo } = parseRepository(releaseRepository);
   try {
@@ -36684,6 +36718,7 @@ function summaryLine({
   releaseBranch,
   destination,
   joinUrl,
+  joinDate,
 }) {
   const name = `release train ${trainBranch}`;
   const text = trainUrl ? `[${name}](${trainUrl})` : name;
@@ -36692,6 +36727,8 @@ function summaryLine({
       return `Joined the ${text}: dispatched ${joinUrl ? `[Release Train - Join](${joinUrl})` : "Release Train - Join"} of ${releaseBranch} (${destination})`;
     case "already-joined":
       return `Already in the ${text}: not joined again`;
+    case "join-closed":
+      return `Not joined: the join date of the ${text} (${joinDate}) has passed`;
     default:
       return `Not joined: the ${name} has not been created`;
   }
@@ -36740,21 +36777,32 @@ async function main() {
   const project = getInput("project", { required: true });
   const version = getInput("version", { required: true });
   const octokit = createOctokit({ token: getInput("token") });
-  const result = await run(
-    {
-      trainRepository,
-      trainBranch,
-      train,
-      project,
-      version,
-      releaseRepository: getInput("release-repository", {
-        required: true,
-      }),
-      releaseBranch,
-      deploymentDestination: destination,
-    },
-    { octokit },
-  );
+  let result;
+  try {
+    result = await run(
+      {
+        trainRepository,
+        trainBranch,
+        train,
+        project,
+        version,
+        releaseRepository: getInput("release-repository", {
+          required: true,
+        }),
+        releaseBranch,
+        deploymentDestination: destination,
+      },
+      { octokit },
+    );
+  } catch (error) {
+    if (error instanceof JoinClosedError) {
+      setOutput("joined", "false");
+      addSummary(
+        `${summaryLine({ outcome: "join-closed", trainBranch, trainUrl, joinDate: error.joinDate })}\n`,
+      );
+    }
+    throw error;
+  }
   setOutput("joined", String(result.joined));
   const outcome = result.joined ? "joined" : "already-joined";
   info(
@@ -36783,8 +36831,10 @@ if (isMain(import.meta.url)) {
 }
 
 var __webpack_exports__JOIN_WORKFLOW = __webpack_exports__.$g;
+var __webpack_exports__JoinClosedError = __webpack_exports__.Vu;
+var __webpack_exports__joinDateOf = __webpack_exports__.U$;
 var __webpack_exports__joinRunsUrl = __webpack_exports__.Iz;
 var __webpack_exports__main = __webpack_exports__.iW;
 var __webpack_exports__run = __webpack_exports__.eF;
 var __webpack_exports__summaryLine = __webpack_exports__.dC;
-export { __webpack_exports__JOIN_WORKFLOW as JOIN_WORKFLOW, __webpack_exports__joinRunsUrl as joinRunsUrl, __webpack_exports__main as main, __webpack_exports__run as run, __webpack_exports__summaryLine as summaryLine };
+export { __webpack_exports__JOIN_WORKFLOW as JOIN_WORKFLOW, __webpack_exports__JoinClosedError as JoinClosedError, __webpack_exports__joinDateOf as joinDateOf, __webpack_exports__joinRunsUrl as joinRunsUrl, __webpack_exports__main as main, __webpack_exports__run as run, __webpack_exports__summaryLine as summaryLine };
