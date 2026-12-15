@@ -14,6 +14,13 @@ inputs:
   branch:
     description: "The embargoed branch, for the message."
     required: false
+  kind:
+    description: "Which support end date the date is checked against: `oss` (the default, the end of OSS support) or `commercial` (the end of commercial support, for a hotfix or a long-term support version)."
+    required: false
+    default: "oss"
+  override:
+    description: "The reason of a `Support Override: <reason>` line of the milestone. If it is given, a date outside the support only warns, and the reason is in the log."
+    required: false
   api-url:
     description: "The Spring projects API."
     required: false

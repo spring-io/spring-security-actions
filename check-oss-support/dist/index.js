@@ -31473,7 +31473,7 @@ function core_error(message, properties = {}) {
  * @param properties optional properties to add to the annotation.
  */
 function warning(message, properties = {}) {
-    issueCommand('warning', toCommandProperties(properties), message instanceof Error ? message.toString() : message);
+    command_issueCommand('warning', utils_toCommandProperties(properties), message instanceof Error ? message.toString() : message);
 }
 /**
  * Adds a notice issue
@@ -31682,9 +31682,20 @@ async function readGenerations({ apiUrl, project }, { fetch }) {
  * with no end date has no end. It returns { generation, ossSupportEnd }.
  */
 async function run(
-  { apiUrl = DEFAULT_API_URL, project, version, date, branch },
-  { fetch },
+  {
+    apiUrl = DEFAULT_API_URL,
+    project,
+    version,
+    date,
+    branch,
+    kind = "oss",
+    override = "",
+  },
+  { fetch, warn = () => {} },
 ) {
+  if (kind !== "oss" && kind !== "commercial") {
+    throw new Error(`The kind is oss or commercial, and not "${kind}"`);
+  }
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date ?? "")) {
     throw new Error(`The date ${date} is not a date, expected YYYY-MM-DD`);
   }
@@ -31696,11 +31707,23 @@ async function run(
       `${project} has no generation ${generation} in the Spring projects API (${apiUrl})`,
     );
   }
-  const ossSupportEnd = found.ossSupportEndDate ?? "";
-  if (ossSupportEnd && ossSupportEnd < date) {
+  const ossSupportEnd =
+    (kind === "oss"
+      ? found.ossSupportEndDate
+      : found.commercialSupportEndDate) ?? "";
+  if (ossSupportEnd && ossSupportEnd < date && override) {
+    warn(
+      `Support Override: ${override}. ${kind === "oss" ? "OSS" : "Commercial"} support of ${generation} ended on ${ossSupportEnd}, before ${date}, and the release goes on`,
+    );
+  } else if (ossSupportEnd && ossSupportEnd < date && kind === "commercial") {
+    throw new TitledError(
+      `Commercial support of ${generation} ended`,
+      `Commercial support of ${generation} ended on ${ossSupportEnd}, before the due date ${date}${branch ? ` of ${branch}` : ""}. Move the due date of the milestone, or add 'Support Override: <reason>' to the description of the milestone to release anyway.`,
+    );
+  } else if (ossSupportEnd && ossSupportEnd < date) {
     throw new TitledError(
       `OSS support of ${generation} ended`,
-      `OSS support of ${generation} ended on ${ossSupportEnd}, before the disclosure date ${date}${branch ? ` of ${branch}` : ""}: replace embargoed/frozen/${generation} and embargoed/active/${generation} with the embargoed/lts branch of the generation, which is for the generations that are commercial.`,
+      `OSS support of ${generation} ended on ${ossSupportEnd}, before the disclosure date ${date}${branch ? ` of ${branch}` : ""}: replace embargoed/frozen/${generation} and embargoed/active/${generation} with the embargoed/lts branch of the generation, which is for the generations that are commercial. To release anyway, add 'Support Override: <reason>' to the description of the milestone.`,
     );
   }
   return { generation, ossSupportEnd };
@@ -31714,8 +31737,13 @@ async function main() {
       version: getInput("version", { required: true }),
       date: getInput("date", { required: true }),
       branch: getInput("branch"),
+      kind: getInput("kind") || "oss",
+      override: getInput("override"),
     },
-    { fetch: globalThis.fetch },
+    {
+      fetch: globalThis.fetch,
+      warn: (m) => warning(m, { title: "Support Override" }),
+    },
   );
   setOutput("generation", result.generation);
   setOutput("oss-support-end", result.ossSupportEnd);

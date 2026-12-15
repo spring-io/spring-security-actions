@@ -66,7 +66,7 @@ describe("run", () => {
     }
     expect(error.title).toBe("OSS support of 6.4.x ended");
     expect(error.message).toBe(
-      "OSS support of 6.4.x ended on 2025-12-31, before the disclosure date 2026-11-19 of embargoed/frozen/6.4.x: replace embargoed/frozen/6.4.x and embargoed/active/6.4.x with the embargoed/lts branch of the generation, which is for the generations that are commercial.",
+      "OSS support of 6.4.x ended on 2025-12-31, before the disclosure date 2026-11-19 of embargoed/frozen/6.4.x: replace embargoed/frozen/6.4.x and embargoed/active/6.4.x with the embargoed/lts branch of the generation, which is for the generations that are commercial. To release anyway, add 'Support Override: <reason>' to the description of the milestone.",
     );
   });
 
@@ -96,5 +96,55 @@ describe("run", () => {
     await expect(
       run({ ...base, date: "soon" }, { fetch: api }),
     ).rejects.toThrow("expected YYYY-MM-DD");
+  });
+});
+
+describe("the kind and the override", () => {
+  const generations = {
+    _embedded: {
+      generations: [
+        {
+          name: "7.0.x",
+          ossSupportEndDate: "2026-10-31",
+          commercialSupportEndDate: "2027-12-31",
+        },
+      ],
+    },
+  };
+  const fetch = async () => ({ ok: true, json: async () => generations });
+
+  it("checks a hotfix against the end of commercial support", async () => {
+    const options = { project: "spring-security", version: "7.0.9.1" };
+    await expect(
+      run({ ...options, date: "2027-12-31", kind: "commercial" }, { fetch }),
+    ).resolves.toMatchObject({ generation: "7.0.x" });
+    await expect(
+      run({ ...options, date: "2028-01-14", kind: "commercial" }, { fetch }),
+    ).rejects.toThrow(
+      /Commercial support of 7.0.x ended on 2027-12-31.*Support Override/,
+    );
+  });
+
+  it("goes on with an override, and says it", async () => {
+    const warnings = [];
+    await run(
+      {
+        project: "spring-security",
+        version: "7.0.9",
+        date: "2026-11-19",
+        override: "the board agreed",
+      },
+      { fetch, warn: (m) => warnings.push(m) },
+    );
+    expect(warnings[0]).toContain("Support Override: the board agreed");
+  });
+
+  it("says in the failure how to override it", async () => {
+    await expect(
+      run(
+        { project: "spring-security", version: "7.0.9", date: "2026-11-19" },
+        { fetch },
+      ),
+    ).rejects.toThrow(/Support Override: <reason>/);
   });
 });
