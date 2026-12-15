@@ -4,6 +4,7 @@ import {
   hotfixCovered,
   hotfixUncovered,
   joinClosed,
+  nextSupportEnded,
   noAvailability,
   notAligned,
   overrideOf,
@@ -390,6 +391,47 @@ export async function syncMilestone(
       : [];
   };
 
+  // A hotfix (7.0.9.1) implies the next release of OSS (7.0.10), due on the commercial general availability
+  // of the train: that release must still be inside OSS support, or the fixes of the hotfix would have no
+  // release to ship in. `Support Override: <reason>` allows it.
+  const nextReleaseErrors = async ({
+    ossTitle,
+    hotTitle,
+    date,
+    descriptions,
+  }) => {
+    if (!fetch || !date) {
+      return [];
+    }
+    const next = nextPatch(ossTitle);
+    const result = await checkSupport(
+      { apiUrl: supportApiUrl, project, version: next, date, kind: "oss" },
+      { fetch, cache: generations },
+    );
+    if (result.ok || result.reason === "unknown") {
+      // a generation that the API does not know is said by the check of the hotfix itself
+      return [];
+    }
+    const reason = descriptions
+      .map((d) => overrideOf(d, "Support"))
+      .find(Boolean);
+    if (reason) {
+      note(
+        `${hotTitle}: ${next} (${date}) is outside the OSS support of ${result.generation}, allowed by Support Override: ${reason}`,
+      );
+      return [];
+    }
+    return [
+      nextSupportEnded({
+        generation: result.generation,
+        end: result.end,
+        next,
+        due: date,
+        hotfix: hotTitle,
+      }),
+    ];
+  };
+
   // The OSS milestone of a patch (7.0.10) is due on the commercial general availability of the
   // train that the hotfix of the patch before (7.0.9.1) joined: its error is on the commercial
   // milestone, which has the notes of the commercial side, and not on the public one.
@@ -660,6 +702,13 @@ export async function syncMilestone(
               date: availability,
               descriptions: [hotfix.description, mirror?.description],
             })),
+            // the release that it implies must be OSS too, and the hotfix does not join if it is not
+            ...(await nextReleaseErrors({
+              ossTitle,
+              hotTitle,
+              date: availability,
+              descriptions: [hotfix.description, mirror?.description],
+            })),
           ];
           hotBlocked = hotErrors.length > 0;
           hotHeader = {
@@ -722,7 +771,11 @@ export async function syncMilestone(
         description: withHeader(hotfix.description, hotHeader),
       });
       hotHeader.errors.forEach((e) => fail(host, hotTitle, e));
-      if (hotDate && hotHeader.state?.kind === "joined") {
+      if (
+        hotDate &&
+        hotHeader.state?.kind === "joined" &&
+        hotHeader.errors.length === 0
+      ) {
         await markNext(ossTitle, hotTitle, hotDate);
       }
     }

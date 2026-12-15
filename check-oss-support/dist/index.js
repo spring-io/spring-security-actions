@@ -28625,6 +28625,7 @@ var __webpack_exports__ = {};
 // EXPORTS
 __nccwpck_require__.d(__webpack_exports__, {
   gS: () => (/* binding */ generationOf),
+  jR: () => (/* binding */ impliedReleaseOf),
   iW: () => (/* binding */ main),
   W2: () => (/* binding */ readGenerations),
   eF: () => (/* binding */ run)
@@ -31672,6 +31673,15 @@ async function readGenerations({ apiUrl, project }, { fetch }) {
 }
 
 /**
+ * The release of OSS that a hotfix implies: its fixes ship again in the next patch, so 7.0.9.1
+ * implies 7.0.10. "" for a version that is not a hotfix.
+ */
+function impliedReleaseOf(version) {
+  const match = /^(\d+)\.(\d+)\.(\d+)\.\d+$/.exec((version ?? "").trim());
+  return match ? `${match[1]}.${match[2]}.${Number(match[3]) + 1}` : "";
+}
+
+/**
  * Fails if the OSS support of the generation of the version ends before the date. An
  * embargoed fix of a generation is disclosed on that date (the release is made public),
  * so a generation that is not OSS any more by then is not frozen and active branches: it
@@ -31690,9 +31700,14 @@ async function run(
     branch,
     kind = "oss",
     override = "",
+    implied = false,
   },
   { fetch, warn = () => {} },
 ) {
+  const next = implied ? impliedReleaseOf(version) : "";
+  if (implied && !next) {
+    throw new Error(`"${version}" is not a hotfix, which implies no release`);
+  }
   if (kind !== "oss" && kind !== "commercial") {
     throw new Error(`The kind is oss or commercial, and not "${kind}"`);
   }
@@ -31714,6 +31729,11 @@ async function run(
   if (ossSupportEnd && ossSupportEnd < date && override) {
     warn(
       `Support Override: ${override}. ${kind === "oss" ? "OSS" : "Commercial"} support of ${generation} ended on ${ossSupportEnd}, before ${date}, and the release goes on`,
+    );
+  } else if (ossSupportEnd && ossSupportEnd < date && next) {
+    throw new TitledError(
+      `OSS support of ${generation} ended`,
+      `OSS support of ${generation} ended on ${ossSupportEnd}, before ${next} (${date}), the next release that ${version} implies${branch ? ` on ${branch}` : ""}: the fixes of the hotfix would have no release of OSS. Move the due date, or add 'Support Override: <reason>' to the description of the milestone of the hotfix to release anyway.`,
     );
   } else if (ossSupportEnd && ossSupportEnd < date && kind === "commercial") {
     throw new TitledError(
@@ -31739,6 +31759,7 @@ async function main() {
       branch: getInput("branch"),
       kind: getInput("kind") || "oss",
       override: getInput("override"),
+      implied: getInput("implied-release") === "true",
     },
     {
       fetch: globalThis.fetch,
@@ -31757,7 +31778,8 @@ if (isMain(import.meta.url)) {
 }
 
 var __webpack_exports__generationOf = __webpack_exports__.gS;
+var __webpack_exports__impliedReleaseOf = __webpack_exports__.jR;
 var __webpack_exports__main = __webpack_exports__.iW;
 var __webpack_exports__readGenerations = __webpack_exports__.W2;
 var __webpack_exports__run = __webpack_exports__.eF;
-export { __webpack_exports__generationOf as generationOf, __webpack_exports__main as main, __webpack_exports__readGenerations as readGenerations, __webpack_exports__run as run };
+export { __webpack_exports__generationOf as generationOf, __webpack_exports__impliedReleaseOf as impliedReleaseOf, __webpack_exports__main as main, __webpack_exports__readGenerations as readGenerations, __webpack_exports__run as run };

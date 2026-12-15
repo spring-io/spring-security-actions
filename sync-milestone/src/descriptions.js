@@ -38,6 +38,9 @@ export const joinClosed = (train, joinDate) =>
 export const supportEnded = ({ kind, generation, end, due }) =>
   `ERROR: ${kind === "oss" ? "OSS" : "Commercial"} support of ${generation} ended on ${end}, before the due date ${due}. Add 'Support Override: <reason>' to join anyway`;
 
+export const nextSupportEnded = ({ generation, end, next, due, hotfix }) =>
+  `ERROR: OSS support of ${generation} ended on ${end}, before ${next} (${due}), the next release that ${hotfix} implies. Add 'Support Override: <reason>' to join anyway`;
+
 export const supportUnknown = ({ project, generation }) =>
   `ERROR: ${project} has no generation ${generation} in the Spring projects API, so its support dates cannot be checked. Add 'Support Override: <reason>' to join anyway`;
 

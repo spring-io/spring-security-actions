@@ -18,6 +18,10 @@ inputs:
     description: "Which support end date the date is checked against: `oss` (the default, the end of OSS support) or `commercial` (the end of commercial support, for a hotfix or a long-term support version)."
     required: false
     default: "oss"
+  implied-release:
+    description: "`true` for a hotfix, with kind `oss`: the date is checked as the date of the release that the hotfix implies (7.0.9.1 implies 7.0.10), which must still be inside OSS support."
+    required: false
+    default: "false"
   override:
     description: "The reason of a `Support Override: <reason>` line of the milestone. If it is given, a date outside the support only warns, and the reason is in the log."
     required: false

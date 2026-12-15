@@ -32,6 +32,21 @@ const generations = {
   },
 };
 const fetch = async () => ({ ok: true, json: async () => generations });
+// OSS support has no end here, and commercial support ends 2027-12-31
+const commercialOnly = async () => ({
+  ok: true,
+  json: async () => ({
+    _embedded: {
+      generations: [
+        {
+          name: "7.0.x",
+          ossSupportEndDate: null,
+          commercialSupportEndDate: "2027-12-31",
+        },
+      ],
+    },
+  }),
+});
 const open = async () => ({
   ok: true,
   json: async () => ({
@@ -156,13 +171,15 @@ describe("the support timeline", () => {
     expect(oss.description).toBe(
       `Release Train Requested: 2026.11.19\n${line}`,
     );
-    expect(errors.map((e) => e.text)).toEqual([line]);
+    // the hotfix is blocked too, as the release that it implies is after the end of OSS support
+    expect(errors.map((e) => e.text)).toContain(line);
     expect(github.dispatches).toEqual([]);
   });
 
   it("passes on the last day of support", async () => {
     const { oss, sync } = world({
       ossDue: "2026-10-31",
+      branches: ["release/7.0.9"],
       trains: { "2026.10.31": trainYaml({ availability: "2026-11-19" }) },
     });
     const { errors } = await sync({}, { fetch });
@@ -172,6 +189,7 @@ describe("the support timeline", () => {
 
   it("lets a milestone with a Support Override join, and says the reason", async () => {
     const { github, oss, sync } = world({
+      branches: ["release/7.0.9"],
       ossDescription: "Support Override: the board agreed",
     });
     const { errors, actions } = await sync({}, { fetch });
@@ -198,7 +216,10 @@ describe("the support timeline", () => {
         }),
       },
     });
-    const { errors } = await sync({}, { fetch, today: () => "2026-11-01" });
+    const { errors } = await sync(
+      {},
+      { fetch: commercialOnly, today: () => "2026-11-01" },
+    );
     const line =
       "ERROR: Commercial support of 7.0.x ended on 2027-12-31, before the due date 2028-01-14. Add 'Support Override: <reason>' to join anyway";
     expect(fix.description).toBe(
@@ -212,6 +233,84 @@ describe("the support timeline", () => {
   it("is not checked without a way to read the API", async () => {
     const { sync } = world();
     expect((await sync()).errors).toEqual([]);
+  });
+});
+
+describe("the release that a hotfix implies", () => {
+  // OSS support of 7.0.x ends 2026-12-01: the hotfix is due 2026-12-17, and so is 7.0.10
+  const endsEarly = async () => ({
+    ok: true,
+    json: async () => ({
+      _embedded: {
+        generations: [
+          {
+            name: "7.0.x",
+            ossSupportEndDate: "2026-12-01",
+            commercialSupportEndDate: "2027-12-31",
+          },
+        ],
+      },
+    }),
+  });
+  const line =
+    "ERROR: OSS support of 7.0.x ended on 2026-12-01, before 7.0.10 (2026-12-17), the next release that 7.0.9.1 implies. Add 'Support Override: <reason>' to join anyway";
+
+  it("blocks the hotfix, which keeps its request, and marks nothing for the next release", async () => {
+    const { github, fix, tracker, sync } = world();
+    const { errors } = await sync({}, { fetch: endsEarly });
+    expect(fix.description).toBe(
+      `Release Train Requested: 2026.11.19\n${line}`,
+    );
+    expect(errors.map((e) => `${e.title}: ${e.text}`)).toContain(
+      `7.0.9.1: ${line}`,
+    );
+    expect(tracker.description).toBe("");
+    expect(tracker.due_on).toBeNull();
+    // the release is built, and the hotfix, which is built on the active branch, is not
+    expect(github.dispatches.map((d) => d.ref)).toEqual([FROZEN]);
+  });
+
+  it("is lifted by a Support Override on the hotfix", async () => {
+    const { fix, tracker, sync } = world({ trains: joinedTrains });
+    fix.description = "Support Override: the board agreed";
+    const { errors } = await sync({}, { fetch: endsEarly });
+    expect(errors).toEqual([]);
+    expect(fix.description).toBe(
+      "Release Train: 2026.11.19\nSupport Override: the board agreed",
+    );
+    expect(tracker.description).toBe("Release Train Requested: 2026.12.17");
+  });
+
+  it("is not asked of a hotfix with no changes: nothing joins", async () => {
+    const { fix, sync } = world({
+      trains: joinedTrains,
+      branches: ["release/7.0.9"],
+    });
+    const { errors } = await sync(
+      { dispatch: false, fromTrain: true, hotfixNoChanges: true },
+      { fetch: endsEarly },
+    );
+    expect(errors).toEqual([]);
+    expect(fix.description).toMatch(/^Hotfix: no changes/);
+  });
+
+  it("passes when the release that it implies is on the last day of OSS support", async () => {
+    const lastDay = async () => ({
+      ok: true,
+      json: async () => ({
+        _embedded: {
+          generations: [
+            {
+              name: "7.0.x",
+              ossSupportEndDate: "2026-12-17",
+              commercialSupportEndDate: "2027-12-31",
+            },
+          ],
+        },
+      }),
+    });
+    const { sync } = world({ trains: joinedTrains });
+    expect((await sync({}, { fetch: lastDay })).errors).toEqual([]);
   });
 });
 

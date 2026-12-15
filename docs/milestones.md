@@ -43,6 +43,7 @@ A long-term support version has no OSS milestone, so its line is what names its 
 Two more checks fail the build, and each has an override that is a line of the milestone, and is said in the error:
 
 - **The support timeline.** The due date must be on or before the end of the support of the generation (the OSS end for an OSS milestone, the commercial end for a hotfix or long-term support), from the Spring projects API. `Support Override: <reason>` allows it.
+- **The release that a hotfix implies.** The fixes of `7.0.9.1` ship again in `7.0.10`, due the same day. It must be inside OSS support too, or the hotfix does not join (and `7.0.10` is not asked for): the error is on the milestone of the hotfix, and `Support Override: <reason>` allows it.
 - **The hotfix and the next patch.** When `7.0.9.1` joined, `7.0.10` is due on the commercial general availability of its train. The commercial `7.0.10` asks for the train of that date until OSS has its milestone, which the code freeze makes from it (due date and description). If the OSS due date is another, the commercial milestone has the error. `Alignment Override: <reason>` allows it.
 
 ## What happens when a milestone is edited

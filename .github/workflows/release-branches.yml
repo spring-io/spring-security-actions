@@ -304,6 +304,19 @@ jobs:
           branch: ${{ github.ref_name }}
           kind: commercial
           override: ${{ needs.plan.outputs.support-override }}
+      # A hotfix (7.0.9.1) implies the next release of OSS (7.0.10), due on the same date: the fixes of the
+      # hotfix ship in it, so it must still be inside OSS support. The hotfix does not build otherwise.
+      - name: Check that the release that the hotfix implies is inside OSS support
+        if: env.KIND == 'active' && steps.align.outputs.due-date != ''
+        uses: $/check-oss-support
+        with:
+          project: ${{ needs.plan.outputs.project }}
+          version: ${{ needs.plan.outputs.release-version }}
+          date: ${{ steps.align.outputs.due-date }}
+          branch: ${{ github.ref_name }}
+          kind: oss
+          implied-release: "true"
+          override: ${{ needs.plan.outputs.support-override }}
       - name: Stop if the release is ready already
         id: not-ready
         if: steps.train.outputs.found == 'true'
