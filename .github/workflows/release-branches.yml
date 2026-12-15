@@ -116,6 +116,7 @@ jobs:
       train-date: ${{ steps.train-milestone.outputs.due-date || steps.release.outputs.due-date }}
       train-branch: ${{ steps.plan.outputs.kind != 'frozen' && steps.release.outputs.release-train || '' }}
       milestone-url: ${{ steps.release.outputs.milestone-url }}
+      support-override: ${{ steps.release.outputs.support-override }}
       project: ${{ steps.repositories.outputs.project }}
       oss-repository: ${{ steps.repositories.outputs.oss-repository }}
     steps:
@@ -143,6 +144,22 @@ jobs:
         uses: $/compare-branches
         with:
           base: ${{ steps.plan.outputs.frozen-branch }}
+
+      # Nothing to build: the milestone of the hotfix says so (Hotfix: no changes...), and whether it will
+      # join the train of its OSS version if changes are made. Only this workflow knows that, as it
+      # compared the branches: a missing branch alone could be one that has not been built yet. It
+      # joins and builds nothing, and takes the train as it is. A hotfix with no milestone is not an error.
+      - name: Say in the milestone that the hotfix has no changes
+        if: steps.plan.outputs.kind == 'active' && steps.plan.outputs.release == 'true' && steps.compare.outputs.different != 'true'
+        uses: $/sync-milestone
+        with:
+          repository: ${{ github.repository }}
+          milestone: ${{ format('{0}.1', steps.plan.outputs.hotfix-of-version) }}
+          release-train-repository: ${{ inputs.release-train-repository || 'spring-io/release-train' }}
+          dispatch: "false"
+          from-train: "true"
+          hotfix-no-changes: "true"
+          token: ${{ secrets.RELEASE_AUTOMATION_TOKEN }}
 
       # Only if there is something to build, so that a run with nothing to build makes no request.
       # The embargoed branches only exist in the commercial repository, spring-security-commercial.
@@ -209,15 +226,20 @@ jobs:
           description: "${{ format('OSS milestone: {0}', steps.release.outputs.milestone-url) }}"
           token: ${{ secrets.RELEASE_AUTOMATION_TOKEN }}
       # A frozen or active embargoed branch is for a generation that is still OSS when the release
-      # is made public (the date of its train). Once it is commercial, it has one embargoed/lts branch.
-      - name: Check that the generation is still supported as OSS
-        if: steps.plan.outputs.kind != 'lts' && steps.release.outputs.found == 'true' && steps.train-milestone.outputs.found != 'false' && (steps.train-milestone.outputs.due-date || steps.release.outputs.due-date) != ''
+      # is made public (the date of its train). Once it is commercial, it has one embargoed/lts branch,
+      # and its due date must be inside commercial support. A due date outside of the support fails the
+      # run, so that we are notified, unless the milestone has a line `Support Override: <reason>`
+      # (the failure says so, and the reason is a warning of the run).
+      - name: Check that the due date is inside the support of the generation
+        if: steps.release.outputs.found == 'true' && steps.train-milestone.outputs.found != 'false' && (steps.train-milestone.outputs.due-date || steps.release.outputs.due-date) != ''
         uses: $/check-oss-support
         with:
           project: ${{ steps.repositories.outputs.project }}
           version: ${{ steps.release.outputs.release-version }}
           date: ${{ steps.train-milestone.outputs.due-date || steps.release.outputs.due-date }}
           branch: ${{ github.ref_name }}
+          kind: ${{ steps.plan.outputs.kind == 'lts' && 'commercial' || 'oss' }}
+          override: ${{ steps.release.outputs.support-override }}
 
   build:
     name: Build the branches
@@ -260,6 +282,7 @@ jobs:
       # The due date of the milestone of a hotfix or of a long-term support version is the commercial
       # availability of the train: it is corrected here if it is not, or if it has none.
       - name: Set the due date of the milestone
+        id: align
         if: env.KIND != 'frozen' && steps.train.outputs.found == 'true'
         uses: $/align-milestone
         with:
@@ -268,6 +291,19 @@ jobs:
           milestone-repository: ${{ github.repository }}
           milestone: ${{ needs.plan.outputs.release-version }}
           token: ${{ secrets.RELEASE_AUTOMATION_TOKEN }}
+      # That due date is when customers get the hotfix or the long-term support version, so it must be
+      # inside commercial support. It is only known now: the check of the plan job could not have it.
+      # Outside of it the run fails, unless the milestone has `Support Override: <reason>`.
+      - name: Check that the due date is inside commercial support
+        if: env.KIND != 'frozen' && steps.align.outputs.due-date != ''
+        uses: $/check-oss-support
+        with:
+          project: ${{ needs.plan.outputs.project }}
+          version: ${{ needs.plan.outputs.release-version }}
+          date: ${{ steps.align.outputs.due-date }}
+          branch: ${{ github.ref_name }}
+          kind: commercial
+          override: ${{ needs.plan.outputs.support-override }}
       - name: Stop if the release is ready already
         id: not-ready
         if: steps.train.outputs.found == 'true'
@@ -414,6 +450,7 @@ jobs:
       # release, the one that was set above for a hotfix. A release that has joined is not joined
       # again, so a run by hand after the due date of a milestone was set joins what was missed.
       - name: Join the release train
+        id: join
         if: steps.train.outputs.found != ''
         uses: $/join-train
         with:
@@ -428,14 +465,17 @@ jobs:
           release-branch: release/${{ needs.plan.outputs.release-version }}
           deployment-destination: ${{ env.DEPLOYMENT_DESTINATION }}
           token: ${{ secrets.RELEASE_AUTOMATION_TOKEN }}
-      # The milestone says which train the release is in (Release Train: 2026.11.19), and what is wrong
-      # if it cannot be (ERROR: ...): the workflow sync-milestone does that when a milestone is edited,
-      # and this is the same for a release that joined here. It joins and leaves nothing: it was joined
-      # above, and the line of an earlier run that could not join is replaced.
+      # The milestone says that the release asked for a train (Release Train Requested: 2026.11.19), or is
+      # in it (Release Train: 2026.11.19), and what is wrong next to that (ERROR: ...): the workflow
+      # sync-milestone does that when a milestone is edited, and this is the same for a release that
+      # joined here. It joins and leaves nothing. It runs when the join failed too, so that the milestone
+      # keeps its request and says why (the join date has passed): that fails the run, as the join does.
       - name: Write the release train in the milestones
-        if: ${{ steps.train.outputs.found == 'true' }}
+        if: ${{ !cancelled() && steps.train.outputs.found == 'true' }}
         uses: $/sync-milestone
         with:
+          join-failed: ${{ steps.join.outcome == 'failure' }}
+          hotfix-no-changes: ${{ env.KIND == 'active' && 'false' || '' }}
           repository: ${{ env.KIND == 'frozen' && needs.plan.outputs.oss-repository || github.repository }}
           milestone: ${{ needs.plan.outputs.release-version }}
           release-train-repository: ${{ inputs.release-train-repository || 'spring-io/release-train' }}
