@@ -9,6 +9,7 @@ export function trainYaml({
   availability = "2026-12-24",
   joined = [],
   ready = [],
+  join = "",
 } = {}) {
   const releases = {};
   for (const version of joined) {
@@ -19,14 +20,16 @@ export function trainYaml({
       },
     };
   }
-  return stringify({
+  const schedule = {
+    ...(join && { participation: { join: new Date(join) } }),
     ...(availability && {
-      schedule: {
-        publication: {
-          "commercial-general-availability": new Date(availability),
-        },
+      publication: {
+        "commercial-general-availability": new Date(availability),
       },
     }),
+  };
+  return stringify({
+    ...(Object.keys(schedule).length > 0 && { schedule }),
     releases: { "spring-security": releases },
   });
 }

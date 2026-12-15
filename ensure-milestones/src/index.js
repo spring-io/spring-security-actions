@@ -22,6 +22,30 @@ export function withLink(description, url) {
     : `${text.trimEnd()}\n\n${linkLine(url)}`;
 }
 
+/**
+ * What the OSS milestone is made with, from the commercial one that exists first (it tracks the
+ * release, and says which train it asks for): its due date and its description. The link to the OSS
+ * milestone has no use there, and what is about a hotfix (its line, and the errors and the override
+ * about it) stays in the commercial repository, which is private.
+ */
+export function seedFor(hostOne) {
+  const description = (hostOne?.description ?? "")
+    .split(/\r?\n/)
+    .filter(
+      (line) =>
+        !/^\s*OSS milestone:/i.test(line) &&
+        !/^\s*Hotfix:/i.test(line) &&
+        !/^\s*Alignment Override:/i.test(line) &&
+        !/^\s*ERROR: OSS \S+ is .*, but hotfix /.test(line),
+    )
+    .join("\n")
+    .trim();
+  return {
+    ...(hostOne?.due_on && { due_on: hostOne.due_on }),
+    ...(description && { description }),
+  };
+}
+
 /** The OSS repository and the commercial one, from either: the commercial one ends with -commercial. */
 export function repositoriesOf(repository) {
   return repository.endsWith("-commercial")
@@ -200,11 +224,16 @@ export async function ensureMilestones(
           reason: `${oss} has no milestone ${title}`,
         });
       }
+      // the OSS milestone is made with the due date and the description of the commercial one, which
+      // exists first and says which release train it asks for
+      const seed =
+        which === "oss" ? seedFor(await find("host", title)) : undefined;
       let made = {
         title,
         number: 0,
         state: "open",
-        description: "",
+        description: seed?.description ?? "",
+        due_on: seed?.due_on ?? null,
         html_url: "",
       };
       if (!dryRun) {
@@ -215,6 +244,7 @@ export async function ensureMilestones(
             owner,
             repo,
             title,
+            ...seed,
             ...(ossOne && { description: linkLine(ossOne.html_url) }),
           }),
         ));

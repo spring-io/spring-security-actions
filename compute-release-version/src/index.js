@@ -205,7 +205,19 @@ export function candidateOf(snapshotVersion) {
 }
 
 // A line of the description of a milestone that names its release train: "Release Train: 2026.10.22".
-const TRAIN_LINE = /^[ \t]*release[ \t]+train[ \t]*:[ \t]*(.*?)[ \t]*$/gim;
+// (`Release Train Requested: 2026.10.22` is the same: it asks for the train, and the line becomes
+// `Release Train:` once the release has joined it)
+const TRAIN_LINE =
+  /^[ \t]*release[ \t]+train(?:[ \t]+requested)?[ \t]*:[ \t]*(.*?)[ \t]*$/gim;
+// A line that a person adds to the description to release outside of the support dates: `Support Override: <reason>`.
+const SUPPORT_OVERRIDE =
+  /^[ \t]*support[ \t]+override[ \t]*:[ \t]*(.*?)[ \t]*$/im;
+
+/** The reason of the `Support Override:` line of a description, "(no reason given)" for an empty one, and "" for no line. */
+export function supportOverrideOf(description) {
+  const match = SUPPORT_OVERRIDE.exec(description ?? "");
+  return match ? match[1] || "(no reason given)" : "";
+}
 const TRAIN_NAME = /^\d{4}\.\d{2}\.\d{2}$/;
 
 /**
@@ -467,6 +479,7 @@ export async function main() {
     core.setOutput("due-date", "");
     core.setOutput("release-train", "");
     core.setOutput("milestone-url", "");
+    core.setOutput("support-override", "");
     return;
   }
   if (result.created) {
@@ -480,6 +493,10 @@ export async function main() {
     );
   }
   const { releaseVersion, dueDate, releaseTrain, milestoneUrl } = result;
+  core.setOutput(
+    "support-override",
+    supportOverrideOf(result.milestone?.description),
+  );
   // a release with no train is built all the same, without the dependency updates of a train
   const noTrain = inputs.kind === "lts" ? !releaseTrain : !dueDate;
   if (noTrain) {

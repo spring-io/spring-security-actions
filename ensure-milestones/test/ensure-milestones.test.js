@@ -4,6 +4,7 @@ import {
   linkLine,
   render,
   repositoriesOf,
+  seedFor,
   versionsOf,
   withLink,
 } from "../src/index.js";
@@ -186,6 +187,24 @@ describe("ensureMilestones, after a freeze from 7.0.9 to 7.0.10", () => {
     // nothing is deleted, and a milestone is closed whether or not it has issues
     expect(milestones[host].find((m) => m.title === "7.0.9.1").state).toBe(
       "closed",
+    );
+  });
+
+  it("makes the OSS milestone with the due date and description of the commercial one", async () => {
+    const { milestones, tracker } = state();
+    tracker.due_on = "2026-12-17T12:00:00Z";
+    tracker.description =
+      "Release Train Requested: 2026.12.17\nERROR: OSS 7.0.10 is due 2026-12-03, but hotfix 7.0.9.1 joined Release Train 2026.11.19, which is commercially available on 2026-12-17. Set it\nNotes\n\nOSS milestone: https://example.test/x";
+    const octokit = fakeOctokit(milestones);
+    await ensureMilestones(
+      { repositories, versions, closing: ["7.0.9"] },
+      { octokit },
+    );
+    const request = octokit.created.find((c) => c.title === "7.0.10");
+    expect(request.due_on).toBe("2026-12-17T12:00:00Z");
+    // the hotfix error and the link are not copied to the public milestone
+    expect(request.description).toBe(
+      "Release Train Requested: 2026.12.17\nNotes",
     );
   });
 

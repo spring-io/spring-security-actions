@@ -12,6 +12,9 @@ The generations are read from the Spring projects API, `GET https://api.spring.i
 | `version` | yes | `7.0.9` or `7.0.9.1`, of the generation `7.0.x`. |
 | `date` | yes | The disclosure date, `2026-11-19`. |
 | `branch` | no | The embargoed branch, for the message. |
+| `kind` | no, `oss` | `oss` checks the date against the end of OSS support, `commercial` against the end of commercial support (a hotfix, or long-term support). |
+| `implied-release` | no, `false` | `true` for a hotfix: the date is the one of the release that it implies (`7.0.9.1` implies `7.0.10`), which must be inside OSS support. |
+| `override` | no | The reason of the `Support Override: <reason>` line of the milestone. With it, a date outside of the support only warns, and the reason is in the log. The failure says to add that line. |
 | `api-url` | no, `https://api.spring.io` | The API. |
 
 ## Outputs

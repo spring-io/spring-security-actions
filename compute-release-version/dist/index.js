@@ -28629,7 +28629,8 @@ __nccwpck_require__.d(__webpack_exports__, {
   iW: () => (/* binding */ main),
   WO: () => (/* binding */ noTrainSummary),
   p4: () => (/* binding */ releaseTrainOf),
-  eF: () => (/* binding */ run)
+  eF: () => (/* binding */ run),
+  l4: () => (/* binding */ supportOverrideOf)
 });
 
 ;// CONCATENATED MODULE: external "os"
@@ -36835,7 +36836,19 @@ function candidateOf(snapshotVersion) {
 }
 
 // A line of the description of a milestone that names its release train: "Release Train: 2026.10.22".
-const TRAIN_LINE = /^[ \t]*release[ \t]+train[ \t]*:[ \t]*(.*?)[ \t]*$/gim;
+// (`Release Train Requested: 2026.10.22` is the same: it asks for the train, and the line becomes
+// `Release Train:` once the release has joined it)
+const TRAIN_LINE =
+  /^[ \t]*release[ \t]+train(?:[ \t]+requested)?[ \t]*:[ \t]*(.*?)[ \t]*$/gim;
+// A line that a person adds to the description to release outside of the support dates: `Support Override: <reason>`.
+const SUPPORT_OVERRIDE =
+  /^[ \t]*support[ \t]+override[ \t]*:[ \t]*(.*?)[ \t]*$/im;
+
+/** The reason of the `Support Override:` line of a description, "(no reason given)" for an empty one, and "" for no line. */
+function supportOverrideOf(description) {
+  const match = SUPPORT_OVERRIDE.exec(description ?? "");
+  return match ? match[1] || "(no reason given)" : "";
+}
 const TRAIN_NAME = /^\d{4}\.\d{2}\.\d{2}$/;
 
 /**
@@ -37097,6 +37110,7 @@ async function main() {
     setOutput("due-date", "");
     setOutput("release-train", "");
     setOutput("milestone-url", "");
+    setOutput("support-override", "");
     return;
   }
   if (result.created) {
@@ -37110,6 +37124,10 @@ async function main() {
     );
   }
   const { releaseVersion, dueDate, releaseTrain, milestoneUrl } = result;
+  setOutput(
+    "support-override",
+    supportOverrideOf(result.milestone?.description),
+  );
   // a release with no train is built all the same, without the dependency updates of a train
   const noTrain = inputs.kind === "lts" ? !releaseTrain : !dueDate;
   if (noTrain) {
@@ -37139,4 +37157,5 @@ var __webpack_exports__main = __webpack_exports__.iW;
 var __webpack_exports__noTrainSummary = __webpack_exports__.WO;
 var __webpack_exports__releaseTrainOf = __webpack_exports__.p4;
 var __webpack_exports__run = __webpack_exports__.eF;
-export { __webpack_exports__candidateOf as candidateOf, __webpack_exports__createdMilestoneSummary as createdMilestoneSummary, __webpack_exports__main as main, __webpack_exports__noTrainSummary as noTrainSummary, __webpack_exports__releaseTrainOf as releaseTrainOf, __webpack_exports__run as run };
+var __webpack_exports__supportOverrideOf = __webpack_exports__.l4;
+export { __webpack_exports__candidateOf as candidateOf, __webpack_exports__createdMilestoneSummary as createdMilestoneSummary, __webpack_exports__main as main, __webpack_exports__noTrainSummary as noTrainSummary, __webpack_exports__releaseTrainOf as releaseTrainOf, __webpack_exports__run as run, __webpack_exports__supportOverrideOf as supportOverrideOf };

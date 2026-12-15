@@ -45,6 +45,15 @@ export async function readGenerations({ apiUrl, project }, { fetch }) {
 }
 
 /**
+ * The release of OSS that a hotfix implies: its fixes ship again in the next patch, so 7.0.9.1
+ * implies 7.0.10. "" for a version that is not a hotfix.
+ */
+export function impliedReleaseOf(version) {
+  const match = /^(\d+)\.(\d+)\.(\d+)\.\d+$/.exec((version ?? "").trim());
+  return match ? `${match[1]}.${match[2]}.${Number(match[3]) + 1}` : "";
+}
+
+/**
  * Fails if the OSS support of the generation of the version ends before the date. An
  * embargoed fix of a generation is disclosed on that date (the release is made public),
  * so a generation that is not OSS any more by then is not frozen and active branches: it
@@ -55,9 +64,25 @@ export async function readGenerations({ apiUrl, project }, { fetch }) {
  * with no end date has no end. It returns { generation, ossSupportEnd }.
  */
 export async function run(
-  { apiUrl = DEFAULT_API_URL, project, version, date, branch },
-  { fetch },
+  {
+    apiUrl = DEFAULT_API_URL,
+    project,
+    version,
+    date,
+    branch,
+    kind = "oss",
+    override = "",
+    implied = false,
+  },
+  { fetch, warn = () => {} },
 ) {
+  const next = implied ? impliedReleaseOf(version) : "";
+  if (implied && !next) {
+    throw new Error(`"${version}" is not a hotfix, which implies no release`);
+  }
+  if (kind !== "oss" && kind !== "commercial") {
+    throw new Error(`The kind is oss or commercial, and not "${kind}"`);
+  }
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date ?? "")) {
     throw new Error(`The date ${date} is not a date, expected YYYY-MM-DD`);
   }
@@ -69,11 +94,28 @@ export async function run(
       `${project} has no generation ${generation} in the Spring projects API (${apiUrl})`,
     );
   }
-  const ossSupportEnd = found.ossSupportEndDate ?? "";
-  if (ossSupportEnd && ossSupportEnd < date) {
+  const ossSupportEnd =
+    (kind === "oss"
+      ? found.ossSupportEndDate
+      : found.commercialSupportEndDate) ?? "";
+  if (ossSupportEnd && ossSupportEnd < date && override) {
+    warn(
+      `Support Override: ${override}. ${kind === "oss" ? "OSS" : "Commercial"} support of ${generation} ended on ${ossSupportEnd}, before ${date}, and the release goes on`,
+    );
+  } else if (ossSupportEnd && ossSupportEnd < date && next) {
     throw new TitledError(
       `OSS support of ${generation} ended`,
-      `OSS support of ${generation} ended on ${ossSupportEnd}, before the disclosure date ${date}${branch ? ` of ${branch}` : ""}: replace embargoed/frozen/${generation} and embargoed/active/${generation} with the embargoed/lts branch of the generation, which is for the generations that are commercial.`,
+      `OSS support of ${generation} ended on ${ossSupportEnd}, before ${next} (${date}), the next release that ${version} implies${branch ? ` on ${branch}` : ""}: the fixes of the hotfix would have no release of OSS. Move the due date, or add 'Support Override: <reason>' to the description of the milestone of the hotfix to release anyway.`,
+    );
+  } else if (ossSupportEnd && ossSupportEnd < date && kind === "commercial") {
+    throw new TitledError(
+      `Commercial support of ${generation} ended`,
+      `Commercial support of ${generation} ended on ${ossSupportEnd}, before the due date ${date}${branch ? ` of ${branch}` : ""}. Move the due date of the milestone, or add 'Support Override: <reason>' to the description of the milestone to release anyway.`,
+    );
+  } else if (ossSupportEnd && ossSupportEnd < date) {
+    throw new TitledError(
+      `OSS support of ${generation} ended`,
+      `OSS support of ${generation} ended on ${ossSupportEnd}, before the disclosure date ${date}${branch ? ` of ${branch}` : ""}: replace embargoed/frozen/${generation} and embargoed/active/${generation} with the embargoed/lts branch of the generation, which is for the generations that are commercial. To release anyway, add 'Support Override: <reason>' to the description of the milestone.`,
     );
   }
   return { generation, ossSupportEnd };
@@ -87,8 +129,14 @@ export async function main() {
       version: core.getInput("version", { required: true }),
       date: core.getInput("date", { required: true }),
       branch: core.getInput("branch"),
+      kind: core.getInput("kind") || "oss",
+      override: core.getInput("override"),
+      implied: core.getInput("implied-release") === "true",
     },
-    { fetch: globalThis.fetch },
+    {
+      fetch: globalThis.fetch,
+      warn: (m) => core.warning(m, { title: "Support Override" }),
+    },
   );
   core.setOutput("generation", result.generation);
   core.setOutput("oss-support-end", result.ossSupportEnd);

@@ -150,6 +150,7 @@ export async function main() {
       },
     );
     core.setOutput("joined", "false");
+    core.setOutput("outcome", "no-train");
     addSummary(`${summaryLine({ outcome: "no-train", trainBranch })}\n`);
     return;
   }
@@ -185,6 +186,7 @@ export async function main() {
   } catch (error) {
     if (error instanceof JoinClosedError) {
       core.setOutput("joined", "false");
+      core.setOutput("outcome", "join-closed");
       addSummary(
         `${summaryLine({ outcome: "join-closed", trainBranch, trainUrl, joinDate: error.joinDate })}\n`,
       );
@@ -192,6 +194,7 @@ export async function main() {
     throw error;
   }
   core.setOutput("joined", String(result.joined));
+  core.setOutput("outcome", result.joined ? "joined" : "already-joined");
   const outcome = result.joined ? "joined" : "already-joined";
   core.info(
     result.joined

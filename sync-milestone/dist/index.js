@@ -37205,6 +37205,7 @@ var __webpack_exports__ = {};
 
 // EXPORTS
 __nccwpck_require__.d(__webpack_exports__, {
+  rE: () => (/* binding */ failOnErrors),
   ph: () => (/* binding */ isOwnEdit),
   iW: () => (/* binding */ main),
   pS: () => (/* binding */ parseChanges),
@@ -45165,17 +45166,32 @@ async function execute(action) {
 
 ;// CONCATENATED MODULE: ./src/descriptions.js
 /**
- * The lines of a milestone description that the handler writes. A description has, as its
- * first line, `Release Train: 2026.11.19` or an error line, and may have other text after it
- * (an OSS milestone has notes). An error line starts with ERROR:.
+ * The lines of a milestone description that the handler writes. A description starts with a
+ * header, in this order:
+ *
+ *   1. one state line: `Release Train Requested: 2026.11.19` (asked for, not joined) or
+ *      `Release Train: 2026.11.19` (the train says that the release has joined),
+ *   2. a `Hotfix: ...` line (the milestone of a hotfix only),
+ *   3. `INFO: ...` lines (why a request waits: not an error),
+ *   4. `ERROR: ...` lines (they never replace the state line, and fail the run that finds them).
+ *
+ * Whatever follows the header (notes, `OSS milestone: <url>`, and the lines that a person
+ * types, such as `Support Override: <reason>`) is kept as it is.
  */
 
-const TRAIN_LINE = /^\s*Release Train:\s*(\S+)\s*$/im;
-const MANAGED_LINE = /^\s*(Release Train:|ERROR:)/i;
-const RELEASE_TRAIN = /^\d{4}\.\d{2}\.\d{2}$/;
+const TRAIN = String.raw`\d{4}\.\d{2}\.\d{2}`;
+const STATE_LINE = /^\s*Release Train( Requested)?:\s*(\S+)\s*$/i;
+const MANAGED_LINE = /^\s*(Release Train( Requested)?:|Hotfix:|INFO:|ERROR:)/i;
+const RELEASE_TRAIN = new RegExp(`^${TRAIN}$`);
+
+/** The line that says the release asked to join a train and has not joined it. */
+const requestedLine = (train) => `Release Train Requested: ${train}`;
 
 /** The line that says the release is in a train. */
 const trainLine = (train) => `Release Train: ${train}`;
+
+const trainMissing = (train) =>
+  `INFO: The Release Train ${train} does not exist yet. The release will join it once it does.`;
 
 const cannotLeave = (train) =>
   `ERROR: Cannot leave the Release Train ${train}: it is ready`;
@@ -45183,12 +45199,63 @@ const cannotLeave = (train) =>
 const noAvailability = (train) =>
   `ERROR: The Release Train ${train} has no commercial-general-availability`;
 
+const joinClosed = (train, joinDate) =>
+  `ERROR: The join date of the Release Train ${train} (${joinDate}) has passed`;
+
+const supportEnded = ({ kind, generation, end, due }) =>
+  `ERROR: ${kind === "oss" ? "OSS" : "Commercial"} support of ${generation} ended on ${end}, before the due date ${due}. Add 'Support Override: <reason>' to join anyway`;
+
+const nextSupportEnded = ({ generation, end, next, due, hotfix }) =>
+  `ERROR: OSS support of ${generation} ended on ${end}, before ${next} (${due}), the next release that ${hotfix} implies. Add 'Support Override: <reason>' to join anyway`;
+
+const supportUnknown = ({ project, generation }) =>
+  `ERROR: ${project} has no generation ${generation} in the Spring projects API, so its support dates cannot be checked. Add 'Support Override: <reason>' to join anyway`;
+
+const notAligned = ({ ossTitle, due, hotfix, train, availability }) =>
+  `ERROR: OSS ${ossTitle} is ${due ? `due ${due}` : "not due on any date"}, but hotfix ${hotfix} joined Release Train ${train}, which is commercially available on ${availability}. Set the due date of OSS ${ossTitle} to ${availability}, or add 'Alignment Override: <reason>' to this milestone to allow it`;
+
+/** The patterns that tell an alignment error, so that it can be replaced on its own. */
+const ALIGNMENT_ERROR = /^ERROR: OSS \S+ is .*, but hotfix /;
+
+const hotfixCovered = ({ train, version }) =>
+  `Hotfix: no changes. It will join Release Train ${train} if changes are made, because ${version} is in it.`;
+
+const hotfixUncovered = ({ version }) =>
+  `Hotfix: no changes. ${version} is not in a release train, so the hotfix joins none until ${version} does.`;
+
 const linkLine = (url) => `OSS milestone: ${url}`;
 
-/** The name of the train that a description names with `Release Train: <name>`, or "". */
+/** The reason of an override line (`Support Override: <reason>`) anywhere in the text, or "". */
+function overrideOf(description, kind) {
+  const match = new RegExp(`^\\s*${kind} Override:[ \\t]*(.*)$`, "im").exec(
+    description ?? "",
+  );
+  return match ? match[1].trim() || "(no reason given)" : "";
+}
+
+/**
+ * The state that a description says: { kind: "requested" | "joined", train } for the first
+ * state line, or null. A name that is not a train is none.
+ */
+function stateOf(description) {
+  for (const line of (description ?? "").split(/\r?\n/)) {
+    const match = STATE_LINE.exec(line);
+    if (match && RELEASE_TRAIN.test(match[2])) {
+      return { kind: match[1] ? "requested" : "joined", train: match[2] };
+    }
+  }
+  return null;
+}
+
+/** The name of the train that a description names, asked for or joined, or "". */
 function trainOf(description) {
-  const match = TRAIN_LINE.exec(description ?? "");
-  return match && RELEASE_TRAIN.test(match[1]) ? match[1] : "";
+  return stateOf(description)?.train ?? "";
+}
+
+/** The train that a description asks for with `Release Train Requested:`, or "". */
+function requestedTrainOf(description) {
+  const state = stateOf(description);
+  return state?.kind === "requested" ? state.train : "";
 }
 
 /** The train of a date, `2026-11-19` gives `2026.11.19`, or "" for no date. */
@@ -45197,44 +45264,82 @@ function trainOfDate(date) {
 }
 
 /**
- * The description with its first line, the one that the handler manages, set to `line` (or
- * taken out, if there is none). The first line is managed if it is a train line or an
- * error line. The text after it is kept, and a description that starts with other text gets
- * the line before it.
+ * A description as its parts: the state (from the header, or else a state line that a person
+ * typed somewhere in the text), the hotfix line, the info and error lines, and the rest.
  */
-function withFirstLine(description, line) {
-  const text = description ?? "";
-  const lines = text.split(/\r?\n/);
-  const rest = MANAGED_LINE.test(lines[0] ?? "")
-    ? lines.slice(1).join("\n").replace(/^\n+/, "")
-    : text;
-  if (!line) {
-    return rest;
+function parseDescription(description) {
+  const lines = (description ?? "").split(/\r?\n/);
+  let end = 0;
+  while (end < lines.length && MANAGED_LINE.test(lines[end])) {
+    end++;
   }
-  return rest.trim() === "" ? line : `${line}\n${rest}`;
+  const parts = { state: null, hotfix: "", infos: [], errors: [] };
+  for (const line of lines.slice(0, end)) {
+    const trimmed = line.trim();
+    if (STATE_LINE.test(trimmed)) {
+      parts.state ??= stateOf(trimmed);
+    } else if (/^Hotfix:/i.test(trimmed)) {
+      parts.hotfix ||= trimmed;
+    } else if (/^INFO:/i.test(trimmed)) {
+      parts.infos.push(trimmed);
+    } else {
+      parts.errors.push(trimmed);
+    }
+  }
+  const rest = [];
+  for (const line of lines.slice(end)) {
+    if (STATE_LINE.test(line)) {
+      parts.state ??= stateOf(line);
+    } else {
+      rest.push(line);
+    }
+  }
+  parts.rest = rest.join("\n").replace(/^\n+/, "");
+  return parts;
+}
+
+/** The description of its parts: the header, then a blank-free join with the rest. */
+function composeDescription({ state, hotfix, infos, errors, rest }) {
+  const header = [
+    state
+      ? state.kind === "joined"
+        ? trainLine(state.train)
+        : requestedLine(state.train)
+      : "",
+    hotfix,
+    ...infos,
+    ...errors,
+  ].filter(Boolean);
+  const text = rest ?? "";
+  if (header.length === 0) {
+    return text;
+  }
+  return text.trim() === ""
+    ? header.join("\n")
+    : `${header.join("\n")}\n${text}`;
 }
 
 /**
- * The description with the line that names the train (or the error line that took its
- * place) replaced by `line`, wherever it is, or taken out if there is none. A description
- * that has no such line gets the new one at the start. It is what the person who owns a
- * long-term support milestone writes, so the rest of the text is left as it is.
+ * The description with parts of its header replaced, and everything else kept. A part that is
+ * not given is left as it is: `state` (an object, or null for none), `hotfix` (a line, or ""),
+ * `infos` and `errors` (a list, or a function of the list that it has now).
  */
-function withTrainLine(description, line) {
-  const text = description ?? "";
-  const lines = text.split(/\r?\n/);
-  const index = lines.findIndex(
-    (l) => TRAIN_LINE.test(l) || /^\s*ERROR:/i.test(l),
-  );
-  if (index === -1) {
-    return line ? (text.trim() === "" ? line : `${line}\n${text}`) : text;
+function withHeader(description, changes) {
+  const parts = parseDescription(description);
+  for (const key of ["state", "hotfix"]) {
+    if (key in changes) {
+      parts[key] = changes[key];
+    }
   }
-  if (line) {
-    lines[index] = line;
-  } else {
-    lines.splice(index, 1);
+  for (const key of ["infos", "errors"]) {
+    if (key in changes) {
+      parts[key] =
+        typeof changes[key] === "function"
+          ? changes[key](parts[key])
+          : changes[key];
+    }
   }
-  return lines.join("\n");
+  return composeDescription(parts);
 }
 
 /** The description with the link to the OSS milestone added after its text, if it has none. */
@@ -45314,6 +45419,19 @@ function dateOf(value) {
 
 // A milestone is due at noon UTC, which is the same day in every time zone.
 const noon = (date) => `${date}T12:00:00Z`;
+
+/**
+ * The join date of a train (schedule.participation.join) as YYYY-MM-DD, or "" if it has none.
+ * The day itself is still open, as for the action join-train.
+ */
+function joinDate(train) {
+  const value = train?.train?.schedule?.participation?.join;
+  if (!value) {
+    return "";
+  }
+  const time = new Date(value);
+  return Number.isNaN(time.getTime()) ? "" : time.toISOString().slice(0, 10);
+}
 
 ;// CONCATENATED MODULE: ./src/versions.js
 const SNAPSHOT = "-SNAPSHOT";
@@ -45680,7 +45798,81 @@ async function rebuildReleases(
   return { results };
 }
 
+;// CONCATENATED MODULE: ./src/support.js
+const support_DEFAULT_API_URL = "https://api.spring.io";
+
+/** The generation of a version: 7.0.9, 7.0.9.1 and 7.1.0-RC1 are of 7.0.x, 7.1.x. */
+function generationOf(version) {
+  const match = /^(\d+)\.(\d+)\./.exec((version ?? "").trim());
+  if (!match) {
+    throw new Error(
+      `"${version}" is not a version: expected <major>.<minor>.<patch>`,
+    );
+  }
+  return `${match[1]}.${match[2]}.x`;
+}
+
+/**
+ * The generations of a project from the Spring projects API
+ * (GET <api>/projects/<project>/generations): each has name, ossSupportEndDate and
+ * commercialSupportEndDate as YYYY-MM-DD or null.
+ */
+async function readGenerations(
+  { apiUrl = support_DEFAULT_API_URL, project },
+  { fetch },
+) {
+  const url = `${apiUrl.replace(/\/$/, "")}/projects/${encodeURIComponent(project)}/generations`;
+  let response;
+  try {
+    response = await fetch(url, {
+      headers: {
+        Accept: "application/hal+json, application/json;q=0.9, */*;q=0.8",
+      },
+    });
+  } catch (error) {
+    throw new Error(`Reading ${url} failed: ${error.message}`);
+  }
+  if (!response.ok) {
+    throw new Error(
+      `Reading ${url} failed with ${response.status} ${response.statusText ?? ""}`.trim(),
+    );
+  }
+  const generations = (await response.json())?._embedded?.generations;
+  if (!Array.isArray(generations)) {
+    throw new Error(`${url} has no generations`);
+  }
+  return generations;
+}
+
+/**
+ * Checks that a due date (YYYY-MM-DD) is inside the support of the generation of a version:
+ * not after its OSS support end date (`kind` "oss") or its commercial one ("commercial"). The
+ * end date is the last day of support, and a generation with no end date has none. It returns
+ * { ok: true }, or { ok: false, reason: "unknown" | "ended", generation, end }.
+ */
+async function checkSupport(
+  { apiUrl, project, version, date, kind },
+  { fetch, cache = new Map() },
+) {
+  const generation = generationOf(version);
+  if (!cache.has(project)) {
+    cache.set(project, readGenerations({ apiUrl, project }, { fetch }));
+  }
+  const found = (await cache.get(project)).find((g) => g.name === generation);
+  if (!found) {
+    return { ok: false, reason: "unknown", generation };
+  }
+  const end =
+    (kind === "oss"
+      ? found.ossSupportEndDate
+      : found.commercialSupportEndDate) ?? "";
+  return end && end < date
+    ? { ok: false, reason: "ended", generation, end }
+    : { ok: true, generation, end };
+}
+
 ;// CONCATENATED MODULE: ./src/sync.js
+
 
 
 
@@ -45691,6 +45883,19 @@ const LEAVE_WORKFLOW = "release-train-leave.yml";
 const RELEASE = /^\d+\.\d+\.\d+(-(M|RC)\d+)?$/;
 const PATCH = /^\d+\.\d+\.\d+$/;
 const HOTFIX = /^\d+\.\d+\.\d+\.\d+$/;
+
+const previousPatch = (title) => {
+  if (!PATCH.test(title)) {
+    return "";
+  }
+  const parts = title.split(".");
+  const patch = Number(parts[2]);
+  return patch > 0 ? `${parts[0]}.${parts[1]}.${patch - 1}` : "";
+};
+const nextPatch = (title) => {
+  const parts = title.split(".");
+  return `${parts[0]}.${parts[1]}.${Number(parts[2]) + 1}`;
+};
 
 /** The OSS repository and the commercial one, from either: the commercial one ends with -commercial. */
 function repositoriesOf(repository) {
@@ -45757,14 +45962,25 @@ async function syncMilestone(
     project,
     trainRepository,
     dispatch = true,
+    joinFailed = false,
+    fromTrain = false,
+    hotfixNoChanges,
     rebuild = true,
     override = false,
     dryRun = false,
     train: assigned = "",
   },
-  { octokit, log = () => {}, ...timing },
+  {
+    octokit,
+    log = () => {},
+    fetch,
+    supportApiUrl,
+    today = () => new Date().toISOString().slice(0, 10),
+    ...timing
+  },
 ) {
   const { oss, host } = repositoriesOf(repository);
+  const errors = [];
   const actions = [];
   const events = [];
   const lists = new Map();
@@ -45895,8 +46111,11 @@ async function syncMilestone(
   };
 
   // whether the train says that the release is in it (or, with dispatch false, as it was just joined)
+  // (a join that failed is not one, so the train alone says it: the milestone keeps its request)
+  // (`fromTrain` is for a run that joins nothing and does not assume that anything joined)
   const joinedIn = (version, train) =>
-    !dispatch || Boolean(hashesOf(train, project, version).joined);
+    (!dispatch && !joinFailed && !fromTrain) ||
+    Boolean(hashesOf(train, project, version).joined);
 
   // starts the release workflow on the branches of the releases, which builds them against the
   // train and joins it. `why` is said in the summary: the train changed, or a person asked
@@ -45968,6 +46187,183 @@ async function syncMilestone(
     return {};
   };
 
+  // ERROR lines that this run wrote: the run fails with them at the end, so that we are notified
+  const fail = (repo, title, text) =>
+    errors.push({ repository: repo, title, text });
+  const generations = new Map();
+  const addError = (line, drop) => (list) => [
+    ...list.filter((e) => !drop?.test(e) && e !== line),
+    line,
+  ];
+
+  // The support timeline: the due date is not after the support end date of its generation, or
+  // the milestone has a `Support Override: <reason>` line (the reason is said in the run).
+  // It is not checked without a way to read the API.
+  const supportErrors = async ({ kind, version, date, descriptions }) => {
+    if (!fetch || !date) {
+      return [];
+    }
+    const result = await checkSupport(
+      { apiUrl: supportApiUrl, project, version, date, kind },
+      { fetch, cache: generations },
+    );
+    if (result.ok) {
+      return [];
+    }
+    const reason = descriptions
+      .map((d) => overrideOf(d, "Support"))
+      .find(Boolean);
+    if (reason) {
+      note(
+        `${version}: due ${date} is outside the support of ${result.generation}, allowed by Support Override: ${reason}`,
+      );
+      return [];
+    }
+    return [
+      result.reason === "unknown"
+        ? supportUnknown({ project, generation: result.generation })
+        : supportEnded({
+            kind,
+            generation: result.generation,
+            end: result.end,
+            due: date,
+          }),
+    ];
+  };
+
+  const joinErrors = (name, train, joined) => {
+    const closes = joinDate(train);
+    return !joined && closes && today() > closes
+      ? [joinClosed(name, closes)]
+      : [];
+  };
+
+  // A hotfix (7.0.9.1) implies the next release of OSS (7.0.10), due on the commercial general availability
+  // of the train: that release must still be inside OSS support, or the fixes of the hotfix would have no
+  // release to ship in. `Support Override: <reason>` allows it.
+  const nextReleaseErrors = async ({
+    ossTitle,
+    hotTitle,
+    date,
+    descriptions,
+  }) => {
+    if (!fetch || !date) {
+      return [];
+    }
+    const next = nextPatch(ossTitle);
+    const result = await checkSupport(
+      { apiUrl: supportApiUrl, project, version: next, date, kind: "oss" },
+      { fetch, cache: generations },
+    );
+    if (result.ok || result.reason === "unknown") {
+      // a generation that the API does not know is said by the check of the hotfix itself
+      return [];
+    }
+    const reason = descriptions
+      .map((d) => overrideOf(d, "Support"))
+      .find(Boolean);
+    if (reason) {
+      note(
+        `${hotTitle}: ${next} (${date}) is outside the OSS support of ${result.generation}, allowed by Support Override: ${reason}`,
+      );
+      return [];
+    }
+    return [
+      nextSupportEnded({
+        generation: result.generation,
+        end: result.end,
+        next,
+        due: date,
+        hotfix: hotTitle,
+      }),
+    ];
+  };
+
+  // The OSS milestone of a patch (7.0.10) is due on the commercial general availability of the
+  // train that the hotfix of the patch before (7.0.9.1) joined: its error is on the commercial
+  // milestone, which has the notes of the commercial side, and not on the public one.
+  const alignmentErrorsFor = async (ossTitle) => {
+    const previous = previousPatch(ossTitle);
+    if (!previous) {
+      return [];
+    }
+    const hotTitle = `${previous}.1`;
+    const hot = await find(host, hotTitle);
+    const state = stateOf(hot?.description);
+    if (state?.kind !== "joined") {
+      return [];
+    }
+    const train = await trainNamed(state.train);
+    const availability = commercialAvailability(train);
+    if (!train.found || !availability || !joinedIn(hotTitle, train)) {
+      return [];
+    }
+    const next = await find(oss, ossTitle);
+    if (!next) {
+      return [];
+    }
+    const due = dateOf(next.due_on);
+    if (due === availability) {
+      return [];
+    }
+    const reason = overrideOf(
+      (await find(host, ossTitle))?.description,
+      "Alignment",
+    );
+    if (reason) {
+      note(
+        `${ossTitle}: due ${due || "never"}, not ${availability} as hotfix ${hotTitle} needs, allowed by Alignment Override: ${reason}`,
+      );
+      return [];
+    }
+    return [
+      notAligned({
+        ossTitle,
+        due,
+        hotfix: hotTitle,
+        train: state.train,
+        availability,
+      }),
+    ];
+  };
+
+  // The hotfix joined: the next patch (7.0.10) is due on its commercial general availability, and
+  // asks for the train of that date. Its commercial milestone is the tracker until OSS has one.
+  const markNext = async (ossTitle, hotTitle, availability) => {
+    const nextTitle = nextPatch(ossTitle);
+    const tracker = await find(host, nextTitle);
+    if (!tracker) {
+      return;
+    }
+    if (await find(oss, nextTitle)) {
+      const alignment = await alignmentErrorsFor(nextTitle);
+      alignment.forEach((e) => fail(host, nextTitle, e));
+      await write(host, tracker, {
+        description: withHeader(tracker.description, {
+          errors: (list) => [
+            ...list.filter((e) => !ALIGNMENT_ERROR.test(e)),
+            ...alignment,
+          ],
+        }),
+      });
+      return;
+    }
+    const nextName = trainOfDate(availability);
+    const nextTrain = await trainNamed(nextName);
+    const joined = nextTrain.found && joinedIn(nextTitle, nextTrain);
+    await write(host, tracker, {
+      date: availability,
+      description: withHeader(tracker.description, {
+        state: { kind: joined ? "joined" : "requested", train: nextName },
+        infos: nextTrain.found ? [] : [trainMissing(nextName)],
+        errors: (list) => list.filter((e) => !ALIGNMENT_ERROR.test(e)),
+      }),
+    });
+    note(
+      `${hotTitle} joined: ${nextTitle} asks for the release train ${nextName}`,
+    );
+  };
+
   // the release of OSS, and what follows it
   const syncRelease = async (ossTitle, { fromOss }) => {
     const found = await find(oss, ossTitle);
@@ -45984,14 +46380,27 @@ async function syncMilestone(
     const hotTitle = PATCH.test(ossTitle) ? `${ossTitle}.1` : "";
     const hotfix = await find(host, hotTitle);
     const mirror = await find(host, ossTitle);
-    const date = assigned
-      ? assigned.replaceAll(".", "-")
-      : dateOf(found.due_on);
+
+    // The train that is asked for: by a typed `Release Train Requested:` line (which wins if it
+    // is what was edited), or else by the due date
+    const requestedNow = requestedTrainOf(found.description);
+    const typed =
+      !assigned &&
+      requestedNow &&
+      (!changes ||
+        (changes.description &&
+          requestedNow !== requestedTrainOf(changes.description.from)));
+    let date = dateOf(found.due_on);
+    if (assigned) {
+      date = assigned.replaceAll(".", "-");
+    } else if (typed) {
+      date = requestedNow.replaceAll(".", "-");
+    }
     const name = trainOfDate(date);
 
     // the trains that the versions may be in, and are not due in any more
     const previous = new Set([
-      assigned ? trainOfDate(dateOf(found.due_on)) : "",
+      assigned || typed ? trainOfDate(dateOf(found.due_on)) : "",
       changes?.due_on ? trainOfDate(dateOf(changes.due_on.from)) : "",
       trainOf(changes?.description?.from),
       trainOf(found.description),
@@ -46000,83 +46409,243 @@ async function syncMilestone(
     previous.delete("");
     previous.delete(name);
     const versions = [ossTitle, ...(hotfix ? [hotTitle] : [])];
+
+    // what stops the release from joining: the join date of the train, the support timeline
+    const train = name ? await trainNamed(name) : undefined;
+    const ossJoined = Boolean(train?.found) && joinedIn(ossTitle, train);
+    const ossErrors = train?.found
+      ? [
+          ...joinErrors(name, train, ossJoined),
+          ...(await supportErrors({
+            kind: "oss",
+            version: ossTitle,
+            date,
+            descriptions: [found.description, mirror?.description],
+          })),
+        ]
+      : [];
+
+    // A move that cannot be made (the join date of the new train has passed, or the due date is outside
+    // of the support) does not take the release out of the train that it is in: it stays there, and the
+    // milestones say why, next to the state that they have.
+    if (ossErrors.length > 0 && !ossJoined) {
+      let heldBy = "";
+      for (const name of previous) {
+        const old = await trainNamed(name);
+        if (
+          old.found &&
+          versions.some((v) => hashesOf(old, project, v).joined)
+        ) {
+          heldBy = name;
+          break;
+        }
+      }
+      if (heldBy) {
+        note(
+          `${ossTitle} stays in the release train ${heldBy}: it cannot join ${name}`,
+        );
+        const only = (list) => ossErrors;
+        await write(oss, found, {
+          description: withHeader(found.description, { errors: only }),
+        });
+        if (mirror) {
+          await write(host, mirror, {
+            date: date || null,
+            description: withHeader(
+              withLink(mirror.description, found.html_url),
+              {
+                errors: only,
+              },
+            ),
+          });
+        }
+        if (hotfix) {
+          await write(host, hotfix, {
+            description: withHeader(hotfix.description, { errors: only }),
+          });
+        }
+        ossErrors.forEach((e) => fail(oss, ossTitle, e));
+        return;
+      }
+    }
     const left = await leave([...previous], versions);
     if (left.blocked) {
       const line = cannotLeave(left.blocked);
       note(`${left.blocked} is ready: it cannot be left`);
+      const asError = (list) => [
+        ...list.filter((e) => !/^ERROR: Cannot leave/.test(e)),
+        line,
+        ...ossErrors,
+      ];
       await write(oss, found, {
-        description: withFirstLine(found.description, line),
+        description: withHeader(found.description, { errors: asError }),
       });
+      fail(oss, ossTitle, line);
+      ossErrors.forEach((e) => fail(oss, ossTitle, e));
       if (hotfix) {
-        await write(host, hotfix, { description: line });
+        await write(host, hotfix, {
+          description: withHeader(hotfix.description, { errors: asError }),
+        });
+        fail(host, hotTitle, line);
       }
       return;
     }
 
     // moving the release into a train sets its due date, now that it has left the old one
-    if (assigned) {
+    if (assigned || typed) {
       await write(oss, found, { date });
     }
 
-    // The date is kept. The line is there once the train says that the release is in it, and
-    // a train that does not exist (yet) has none. The hotfix is due on the commercial general
-    // availability of the train, which is not known without one: its due date stays.
-    let ossLine = "";
-    let hotLine = "";
+    // The date is kept. A request is written as one until the train says that the release is in it,
+    // and a train that does not exist (yet) says so, and the release joins it once it does. The
+    // hotfix is due on the commercial general availability of the train, which is not known without
+    // one: its due date stays.
     let hotDate;
-    let train;
-    if (name) {
-      train = await trainNamed(name);
-      if (train.found) {
-        ossLine = joinedIn(ossTitle, train) ? trainLine(name) : "";
-        if (hotfix) {
-          const availability = commercialAvailability(train);
-          if (!availability) {
-            hotLine = noAvailability(name);
-          } else {
-            hotDate = availability;
-            hotLine = joinedIn(hotTitle, train) ? trainLine(name) : "";
-          }
-        }
-      } else {
-        note(
-          `The release train ${name} does not exist yet: the due date is kept, and the milestones have no train line`,
-        );
-      }
-    } else {
+    let hotHeader = { state: null, hotfix: "", infos: [], errors: [] };
+    let hotBlocked = false;
+    const infos = train && !train.found ? [trainMissing(name)] : [];
+    const state = name
+      ? { kind: ossJoined ? "joined" : "requested", train: name }
+      : null;
+    if (!name) {
       hotDate = null;
+    } else if (!train.found) {
+      note(
+        `The release train ${name} does not exist yet: the due date is kept, and the milestones ask to join it`,
+      );
+      hotHeader = { state, hotfix: "", infos, errors: [] };
+    } else if (hotfix) {
+      const availability = commercialAvailability(train);
+      // Whether there is a hotfix to build is told by the release workflow, which compared the branches
+      // (`hotfixNoChanges`): a missing branch does not say it, as one that has not been built yet has none.
+      // Without being told, the line that it wrote is kept while there is no branch.
+      const hotBranch =
+        hotfixNoChanges === true
+          ? false
+          : hotfixNoChanges === false ||
+            !dispatch ||
+            (await releaseExists(hotTitle));
+      const keptLine =
+        hotfixNoChanges === undefined
+          ? parseDescription(hotfix.description).hotfix
+          : "";
+      const hotJoined = hotBranch && joinedIn(hotTitle, train);
+      if (!availability) {
+        hotHeader = {
+          state,
+          hotfix: "",
+          infos: [],
+          errors: [noAvailability(name)],
+        };
+        hotBlocked = true;
+      } else {
+        hotDate = availability;
+        if (hotBranch) {
+          const hotErrors = [
+            ...joinErrors(name, train, hotJoined),
+            ...(await supportErrors({
+              kind: "commercial",
+              version: hotTitle,
+              date: availability,
+              descriptions: [hotfix.description, mirror?.description],
+            })),
+            // the release that it implies must be OSS too, and the hotfix does not join if it is not
+            ...(await nextReleaseErrors({
+              ossTitle,
+              hotTitle,
+              date: availability,
+              descriptions: [hotfix.description, mirror?.description],
+            })),
+          ];
+          hotBlocked = hotErrors.length > 0;
+          hotHeader = {
+            state: { kind: hotJoined ? "joined" : "requested", train: name },
+            hotfix: "",
+            infos: [],
+            errors: hotErrors,
+          };
+        } else if (hotfixNoChanges === true || keptLine) {
+          // nothing to build: it says why it will join, or what it waits for
+          hotHeader = {
+            state: null,
+            hotfix:
+              hotfixNoChanges === true
+                ? ossJoined
+                  ? hotfixCovered({ train: name, version: ossTitle })
+                  : hotfixUncovered({ version: ossTitle })
+                : keptLine,
+            infos: [],
+            errors: [],
+          };
+        } else {
+          // not built yet: it asked for the train
+          hotHeader = {
+            state: { kind: "requested", train: name },
+            hotfix: "",
+            infos: [],
+            errors: [],
+          };
+        }
+      }
     }
 
+    const alignment = await alignmentErrorsFor(ossTitle);
     await write(oss, found, {
-      description: withFirstLine(found.description, ossLine),
+      description: withHeader(found.description, {
+        state,
+        hotfix: "",
+        infos,
+        errors: ossErrors,
+      }),
     });
+    ossErrors.forEach((e) => fail(oss, ossTitle, e));
     if (mirror) {
-      // the same first line as the OSS milestone, and the link to it after the text
+      // the same header as the OSS milestone, and the link to it after the text
       await write(host, mirror, {
         date: date || null,
-        description: withFirstLine(
-          withLink(mirror.description, found.html_url),
-          ossLine,
-        ),
+        description: withHeader(withLink(mirror.description, found.html_url), {
+          state,
+          hotfix: "",
+          infos,
+          errors: [...ossErrors, ...alignment],
+        }),
       });
+      alignment.forEach((e) => fail(host, ossTitle, e));
     }
     if (hotfix) {
       await write(host, hotfix, {
         ...(hotDate !== undefined && { date: hotDate }),
-        description: hotLine,
+        description: withHeader(hotfix.description, hotHeader),
       });
+      hotHeader.errors.forEach((e) => fail(host, hotTitle, e));
+      if (
+        hotDate &&
+        hotHeader.state?.kind === "joined" &&
+        hotHeader.errors.length === 0
+      ) {
+        await markNext(ossTitle, hotTitle, hotDate);
+      }
     }
-    // the due date moved, and the train that it is in now has not got the release: build it
+    // The release asked to join the train that it is due in, and has not joined it: build it
     // again, which joins it. A run by hand for the milestone (it has no changes) builds it
-    // again too, as the dependency updates of its train may have changed
+    // again too, as the dependency updates of its train may have changed. What cannot join (the
+    // join date, the support) is not built: the run fails with the error instead.
+    // (the hotfix merges the release, so it waits for it)
+    const buildable =
+      ossErrors.length > 0
+        ? []
+        : versions.filter((v) => v === ossTitle || !hotBlocked);
+    if (buildable.length === 0) {
+      return;
+    }
     if (!changes) {
-      await rebuildAfterChange(versions, "requested");
+      await rebuildAfterChange(buildable, "requested");
     } else if (
-      changes.due_on &&
+      (changes.due_on || typed) &&
       train?.found &&
       !hashesOf(train, project, ossTitle).joined
     ) {
-      await rebuildAfterChange(versions, "train changed");
+      await rebuildAfterChange(buildable, "train changed");
     }
   };
 
@@ -46101,41 +46670,71 @@ async function syncMilestone(
     ]);
     if (left.blocked) {
       note(`${left.blocked} is ready: it cannot be left`);
+      const line = cannotLeave(left.blocked);
       await write(host, found, {
-        description: withTrainLine(
-          found.description,
-          cannotLeave(left.blocked),
-        ),
+        description: withHeader(found.description, {
+          errors: addError(line, /^ERROR: Cannot leave/),
+        }),
       });
+      fail(host, ltsTitle, line);
       return;
-    }
-    // moving the release into a train writes the line that a person would have typed
-    if (assigned) {
-      await write(host, found, {
-        description: withTrainLine(found.description, trainLine(assigned)),
-      });
     }
     if (!name) {
       await write(host, found, { date: null });
       return;
     }
-    // the line is what a person typed, and is left as it is. A train that does not exist (yet)
-    // keeps the due date as it is, and nothing is joined.
+    // the request is what a person typed (or the run gave), and is kept: it is joined once the train
+    // exists. A train that does not exist (yet) keeps the due date as it is.
     const train = await trainNamed(name);
+    const joined = train.found && joinedIn(ltsTitle, train);
+    const state = { kind: joined ? "joined" : "requested", train: name };
     if (!train.found) {
       note(
-        `The release train ${name} does not exist yet: nothing is changed, and the release is not joined`,
+        `The release train ${name} does not exist yet: the due date is kept, and the release is not joined`,
       );
+      await write(host, found, {
+        description: withHeader(found.description, {
+          state,
+          infos: [trainMissing(name)],
+          errors: [],
+        }),
+      });
       return;
     }
     const availability = commercialAvailability(train);
     if (!availability) {
+      const line = noAvailability(name);
       await write(host, found, {
-        description: withTrainLine(found.description, noAvailability(name)),
+        description: withHeader(found.description, {
+          state,
+          infos: [],
+          errors: [line],
+        }),
       });
+      fail(host, ltsTitle, line);
       return;
     }
-    await write(host, found, { date: availability });
+    const gates = [
+      ...joinErrors(name, train, joined),
+      ...(await supportErrors({
+        kind: "commercial",
+        version: ltsTitle,
+        date: availability,
+        descriptions: [found.description],
+      })),
+    ];
+    await write(host, found, {
+      date: availability,
+      description: withHeader(found.description, {
+        state,
+        infos: [],
+        errors: gates,
+      }),
+    });
+    gates.forEach((e) => fail(host, ltsTitle, e));
+    if (gates.length > 0) {
+      return;
+    }
     if (!changes) {
       await rebuildAfterChange([ltsTitle], "requested");
     } else if (
@@ -46146,9 +46745,15 @@ async function syncMilestone(
     }
   };
 
+  // the commercial milestone of the next patch, while OSS has none: it is no long-term support
+  const isTracker = async (candidate) => {
+    const before = previousPatch(candidate);
+    return Boolean(before) && Boolean(await find(host, `${before}.1`));
+  };
+
   if (!RELEASE.test(title) && !HOTFIX.test(title)) {
     note(`${title} is not the version of a release: nothing to do`);
-    return { actions, events };
+    return { actions, events, errors };
   }
   if (override) {
     const edited = await find(repository, title);
@@ -46174,6 +46779,10 @@ async function syncMilestone(
     }
   } else if (await find(oss, title)) {
     await syncRelease(title, { fromOss: false });
+  } else if (await isTracker(title)) {
+    note(
+      `${title} is the tracker of the next release, which the hotfix of the patch before it marks: nothing to do`,
+    );
   } else if (
     (await isLts(octokit, host, title)) ||
     trainOf((await find(host, title))?.description) ||
@@ -46186,7 +46795,7 @@ async function syncMilestone(
       `${title} is not a milestone of OSS, and ${host} has no long-term support branch for it: nothing to do`,
     );
   }
-  return { actions, events };
+  return { actions, events, errors };
 }
 
 /** Whether the commercial repository has the long-term support branch of a version (5.8.30 is embargoed/lts/5.8.x). */
@@ -46270,7 +46879,7 @@ async function syncAll(
     train = "",
     versions = [],
   },
-  { octokit, log = () => {} },
+  { octokit, log = () => {}, ...support },
 ) {
   const { oss, host } = repositoriesOf(repository);
   const list = async (repo, state) => {
@@ -46324,6 +46933,8 @@ async function syncAll(
         }));
     }
   } else {
+    const hostOpen = await list(host, "open");
+    const hostTitles = new Set((await list(host, "all")).map((m) => m.title));
     targets = [
       // a milestone with no due date and no line has never been in a train: there is nothing to sync
       ...ossAll
@@ -46338,8 +46949,13 @@ async function syncAll(
       // long-term support: it has no OSS milestone, and a branch for it or a line in its description
       ...(
         await Promise.all(
-          (await list(host, "open"))
-            .filter((m) => PATCH.test(m.title) && !known.has(m.title))
+          hostOpen
+            .filter(
+              (m) =>
+                PATCH.test(m.title) &&
+                !known.has(m.title) &&
+                !hostTitles.has(`${previousPatch(m.title)}.1`),
+            )
             .sort(byVersion)
             .map(async (m) =>
               trainOf(m.description) || (await isLts(octokit, host, m.title))
@@ -46352,7 +46968,7 @@ async function syncAll(
   }
   const results = [];
   for (const target of targets) {
-    const { actions, events } = await syncMilestone(
+    const { actions, events, errors } = await syncMilestone(
       {
         repository: target.repository,
         milestone: target.title,
@@ -46363,9 +46979,9 @@ async function syncAll(
         dryRun,
         train,
       },
-      { octokit, log },
+      { octokit, log, ...support },
     );
-    results.push({ ...target, actions, events });
+    results.push({ ...target, actions, events, errors });
   }
   const only = targets.flatMap((t) =>
     t.repository === oss && PATCH.test(t.title)
@@ -46461,6 +47077,30 @@ async function verdictOf(octokit, { repository, milestone, sender }) {
   return { skip: !override, override };
 }
 
+/**
+ * Every ERROR that a run wrote into a milestone fails it, so that we are notified: the run
+ * does everything else first, and says each of them here. A dry run only says them.
+ */
+function failOnErrors(errors, { dryRun = false } = {}) {
+  if (errors.length === 0 || dryRun) {
+    return;
+  }
+  throw new Error(
+    `${errors.length} ${errors.length === 1 ? "error" : "errors"} written to the milestones:\n${errors
+      .map(
+        (e) =>
+          `- ${e.repository} ${e.title}: ${e.text.replace(/^ERROR: /, "")}`,
+      )
+      .join("\n")}`,
+  );
+}
+
+/** The dependencies of a run that check the support timeline: the API, and the clock. */
+const supportOf = () => ({
+  fetch: globalThis.fetch,
+  supportApiUrl: getInput("support-api-url") || undefined,
+});
+
 const plural = (n, word) =>
   `${n} ${n === 1 ? word : word.replace(/ch$/, "che") + "s"}`;
 
@@ -46475,6 +47115,7 @@ function renderAll({
   totals,
   rebuilds = [],
   notes = [],
+  errors = [],
 }) {
   const lines = [
     `# Sync of all the milestones of ${repository}${dryRun ? "     DRY RUN: nothing was written or run" : ""}`,
@@ -46501,6 +47142,16 @@ function renderAll({
   }
   if (notes.length > 0) {
     lines.push(...notes.map((n) => `- ${n}`), "");
+  }
+  if (errors.length > 0) {
+    lines.push("## Errors", "");
+    lines.push(
+      ...errors.map(
+        (e) =>
+          `- **${e.repository} ${e.title}**: ${e.text.replace(/^ERROR: /, "")}`,
+      ),
+      "",
+    );
   }
   const verb = dryRun ? "would" : "did";
   lines.push(
@@ -46538,7 +47189,7 @@ async function mainAll(octokit, repository) {
       train,
       versions: parseVersions(getInput("milestones")),
     },
-    { octokit, log: (line) => info(line) },
+    { octokit, log: (line) => info(line), ...supportOf() },
   );
   // all the releases are built again, as the nightly run does: the trains may have new dependencies
   // (`dispatch` false runs nothing). A release that is moved into a train builds its own only.
@@ -46566,7 +47217,7 @@ async function mainAll(octokit, repository) {
       );
     } else {
       for (const result of results) {
-        const { actions, events } = await syncMilestone(
+        const { actions, events, errors } = await syncMilestone(
           {
             repository: result.repository,
             milestone: result.title,
@@ -46575,10 +47226,11 @@ async function mainAll(octokit, repository) {
             dispatch,
             rebuild: false,
           },
-          { octokit, log: (line) => info(line) },
+          { octokit, log: (line) => info(line), ...supportOf() },
         );
         result.actions.push(...actions);
         result.events.push(...events);
+        result.errors = errors;
       }
     }
   }
@@ -46598,6 +47250,7 @@ async function mainAll(octokit, repository) {
       totals: totalsOf(results),
       rebuilds,
       notes,
+      errors: allErrors(results),
     }),
   );
   const failed = rebuilds.filter((r) => r.result === "failed");
@@ -46606,6 +47259,18 @@ async function mainAll(octokit, repository) {
       `The release workflow failed on ${failed.length} ${failed.length === 1 ? "branch" : "branches"}: ${failed.map((r) => `${r.branch} (${r.reason})`).join("; ")}`,
     );
   }
+  failOnErrors(allErrors(results), { dryRun });
+}
+
+/** The errors of all the milestones of a run, each once. */
+function allErrors(results) {
+  const seen = new Set();
+  return results
+    .flatMap((r) => r.errors ?? [])
+    .filter((e) => {
+      const key = `${e.repository}|${e.title}|${e.text}`;
+      return seen.has(key) ? false : seen.add(key);
+    });
 }
 
 /**
@@ -46669,7 +47334,7 @@ async function main() {
     return;
   }
   const { oss } = repositoriesOf(repository);
-  const { actions } = await syncMilestone(
+  const { actions, errors } = await syncMilestone(
     {
       repository,
       milestone: title,
@@ -46678,10 +47343,15 @@ async function main() {
       trainRepository:
         getInput("release-train-repository") || "spring-io/release-train",
       dispatch: getInput("dispatch") !== "false",
+      joinFailed: getInput("join-failed") === "true",
+      fromTrain: getInput("from-train") === "true",
+      hotfixNoChanges: { true: true, false: false }[
+        getInput("hotfix-no-changes")
+      ],
       override: verdict.override,
       dryRun: getInput("dry-run") === "true",
     },
-    { octokit, log: (line) => info(line) },
+    { octokit, log: (line) => info(line), ...supportOf() },
   );
   setOutput("skipped", "false");
   setOutput("changed", String(actions.length > 0));
@@ -46690,17 +47360,23 @@ async function main() {
       actions.length > 0
         ? actions.map((a) => `- ${a}`).join("\n")
         : "Nothing to change"
-    }\n`,
+    }\n${
+      errors.length > 0
+        ? `\n### Errors\n\n${errors.map((e) => `- ${e.repository} ${e.title}: ${e.text.replace(/^ERROR: /, "")}`).join("\n")}\n`
+        : ""
+    }`,
   );
+  failOnErrors(errors, { dryRun: getInput("dry-run") === "true" });
 }
 
 if (isMain(import.meta.url)) {
   execute(main);
 }
 
+var __webpack_exports__failOnErrors = __webpack_exports__.rE;
 var __webpack_exports__isOwnEdit = __webpack_exports__.ph;
 var __webpack_exports__main = __webpack_exports__.iW;
 var __webpack_exports__parseChanges = __webpack_exports__.pS;
 var __webpack_exports__renderAll = __webpack_exports__.Yl;
 var __webpack_exports__verdictOf = __webpack_exports__.Vj;
-export { __webpack_exports__isOwnEdit as isOwnEdit, __webpack_exports__main as main, __webpack_exports__parseChanges as parseChanges, __webpack_exports__renderAll as renderAll, __webpack_exports__verdictOf as verdictOf };
+export { __webpack_exports__failOnErrors as failOnErrors, __webpack_exports__isOwnEdit as isOwnEdit, __webpack_exports__main as main, __webpack_exports__parseChanges as parseChanges, __webpack_exports__renderAll as renderAll, __webpack_exports__verdictOf as verdictOf };
