@@ -47,6 +47,8 @@ outputs:
     description: "The URL of that milestone on GitHub. Empty if it does not exist"
   no-release:
     description: "true if release-only found a .0 version whose next release is a milestone or a release candidate (the notice No release), false otherwise: a version that is not built, as opposed to a milestone that does not exist"
+  support-override:
+    description: "The reason of the line `Support Override: <reason>` of the description of the milestone, which allows a due date after the end of the support of its generation. Empty if it has none."
   found:
     description: "true if the milestone exists, false if it does not and fail-if-missing is false. Then release-version and due-date are empty"
 

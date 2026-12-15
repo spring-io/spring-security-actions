@@ -51,6 +51,7 @@ describe("releaseTrainOf", () => {
     ["", ""],
     ["Nothing about a train", ""],
     ["Release Train: 2026.10.22", "2026.10.22"],
+    ["Release Train Requested: 2026.10.22\nSupport Override: x", "2026.10.22"],
     ["Text\nrelease train:2026.10.22\nText", "2026.10.22"],
     ["  RELEASE   TRAIN :   2026.10.22  \r\nMore", "2026.10.22"],
     ["Release Train: 2026.10.22\nRelease Train: 2026.10.22", "2026.10.22"],
@@ -580,6 +581,7 @@ describe.each([["src/index.js"], ["dist/index.js"]])(
         "due-date": "2026-11-19",
         "release-train": "",
         "milestone-url": `https://github.com/${REPO}/milestone/8`,
+        "support-override": "",
       });
     });
 
@@ -614,6 +616,7 @@ describe.each([["src/index.js"], ["dist/index.js"]])(
         "due-date": "",
         "release-train": "",
         "milestone-url": `https://github.com/${REPO}/milestone/12`,
+        "support-override": "",
       });
     });
 
@@ -718,6 +721,7 @@ describe.each([["src/index.js"], ["dist/index.js"]])(
           "release-train": "",
           "due-date": "",
           "milestone-url": "",
+          "support-override": "",
         });
       },
     );

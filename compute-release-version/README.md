@@ -109,3 +109,5 @@ kill %1
 ```
 
 `npm test` runs its tests, which need no network and no token.
+
+The line that names the train of a milestone is `Release Train: 2026.11.19` or `Release Train Requested: 2026.11.19` (asked for, not joined yet). The output `support-override` is the reason of a `Support Override: <reason>` line, which allows a due date outside of the support of its generation.
