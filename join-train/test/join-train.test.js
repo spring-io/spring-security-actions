@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { joinRunsUrl, run, summaryLine } from "../src/index.js";
+import {
+  JoinClosedError,
+  joinRunsUrl,
+  run,
+  summaryLine,
+} from "../src/index.js";
 
 const base = {
   trainRepository: "spring-io/release-train",
@@ -31,7 +36,52 @@ function fakeOctokit(failure) {
   };
 }
 
+const withJoinDate = (join, hashes) => ({
+  schedule: { participation: { join } },
+  ...(hashes ? train(hashes) : { releases: {} }),
+});
+
 describe("join-train", () => {
+  it("fails and dispatches nothing after the join date of the train", async () => {
+    const octokit = fakeOctokit();
+    const today = () => "2026-12-15";
+    const attempt = run(
+      { ...base, train: withJoinDate("2026-12-04") },
+      { octokit, today },
+    );
+    await expect(attempt).rejects.toThrow(JoinClosedError);
+    await expect(attempt).rejects.toThrow(
+      "The join date of the release train 2026.11.19 (2026-12-04) has passed, so spring-security 7.0.1 cannot join it",
+    );
+    expect(octokit.dispatches).toEqual([]);
+  });
+
+  it("joins on the join date, before it, and when the train has none", async () => {
+    for (const [train, day] of [
+      [withJoinDate("2026-12-04"), "2026-12-04"],
+      [withJoinDate("2026-12-04"), "2026-12-01"],
+      [withJoinDate(new Date("2026-12-04")), "2026-12-04"],
+      [{ releases: {} }, "2030-01-01"],
+    ]) {
+      const octokit = fakeOctokit();
+      const result = await run(
+        { ...base, train },
+        { octokit, today: () => day },
+      );
+      expect(result).toEqual({ joined: true });
+      expect(octokit.dispatches).toHaveLength(1);
+    }
+  });
+
+  it("keeps a release that has joined as already joined after the join date", async () => {
+    const octokit = fakeOctokit();
+    const result = await run(
+      { ...base, train: withJoinDate("2026-12-04", { joined: "a" }) },
+      { octokit, today: () => "2026-12-15" },
+    );
+    expect(result).toEqual({ joined: false, reason: "already-joined" });
+  });
+
   it("runs the workflow of the project on the release branch, with the destination and the train", async () => {
     const octokit = fakeOctokit();
     const result = await run({ ...base, train: { releases: {} } }, { octokit });
@@ -105,6 +155,11 @@ describe("join-train", () => {
     );
     expect(summaryLine({ ...line, outcome: "already-joined" })).toBe(
       "Already in the release train 2026.11.19: not joined again",
+    );
+    expect(
+      summaryLine({ ...line, outcome: "join-closed", joinDate: "2026-12-04" }),
+    ).toBe(
+      "Not joined: the join date of the release train 2026.11.19 (2026-12-04) has passed",
     );
     expect(summaryLine({ ...line, outcome: "no-train" })).toBe(
       "Not joined: the release train 2026.11.19 has not been created",

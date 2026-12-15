@@ -39,7 +39,7 @@ inputs:
 
 outputs:
   joined:
-    description: "true if the Join workflow was run, false if the release had joined already."
+    description: "true if the Join workflow was run, false if the release had joined already, or if the join date of the train has passed (which fails the action)."
 
 runs:
   using: "node24"

@@ -1,10 +1,34 @@
 import fs from "node:fs";
 import * as core from "@actions/core";
 import { createOctokit, parseRepository } from "./octokit.js";
-import { execute, isMain } from "./run.js";
+import { TitledError, execute, isMain } from "./run.js";
 import { addSummary } from "./summary.js";
 
 export const JOIN_WORKFLOW = "release-train-join.yml";
+
+/**
+ * The join due date of the train (schedule.participation.join) as YYYY-MM-DD, or "" if it
+ * has none. YAML may read a date as a date, so only the day of it is kept.
+ */
+export function joinDateOf(train) {
+  const value = train?.schedule?.participation?.join;
+  if (!value) {
+    return "";
+  }
+  const time = new Date(value);
+  return Number.isNaN(time.getTime()) ? "" : time.toISOString().slice(0, 10);
+}
+
+/** The release cannot join: the join date of the train has passed. */
+export class JoinClosedError extends TitledError {
+  constructor({ trainBranch, joinDate, project, version }) {
+    super(
+      "Join date passed",
+      `The join date of the release train ${trainBranch} (${joinDate}) has passed, so ${project} ${version} cannot join it`,
+    );
+    this.joinDate = joinDate;
+  }
+}
 
 /**
  * Joins a release of the project to the release train, by running the workflow
@@ -19,8 +43,12 @@ export const JOIN_WORKFLOW = "release-train-join.yml";
  * releases.<project>."<version>", has commit-hashes.joined), so a run that is made again
  * does not join twice.
  *
- * It returns { joined: false, reason } or { joined: true }, and does not fail for a
- * release that is not to be joined.
+ * It fails with a JoinClosedError, and dispatches nothing, if the join date of the train
+ * (schedule.participation.join) is before today (UTC). The day of the join date itself is
+ * still open, and a train without a join date has no limit.
+ *
+ * It returns { joined: false, reason } for a release that has joined already, or
+ * { joined: true }.
  */
 export async function run(
   {
@@ -33,11 +61,15 @@ export async function run(
     releaseBranch,
     deploymentDestination,
   },
-  { octokit },
+  { octokit, today = () => new Date().toISOString().slice(0, 10) },
 ) {
   const entry = train?.releases?.[project]?.[version];
   if (entry?.["commit-hashes"]?.joined) {
     return { joined: false, reason: "already-joined" };
+  }
+  const joinDate = joinDateOf(train);
+  if (joinDate && today() > joinDate) {
+    throw new JoinClosedError({ trainBranch, joinDate, project, version });
   }
   const { owner, repo } = parseRepository(releaseRepository);
   try {
@@ -74,6 +106,7 @@ export function summaryLine({
   releaseBranch,
   destination,
   joinUrl,
+  joinDate,
 }) {
   const name = `release train ${trainBranch}`;
   const text = trainUrl ? `[${name}](${trainUrl})` : name;
@@ -82,6 +115,8 @@ export function summaryLine({
       return `Joined the ${text}: dispatched ${joinUrl ? `[Release Train - Join](${joinUrl})` : "Release Train - Join"} of ${releaseBranch} (${destination})`;
     case "already-joined":
       return `Already in the ${text}: not joined again`;
+    case "join-closed":
+      return `Not joined: the join date of the ${text} (${joinDate}) has passed`;
     default:
       return `Not joined: the ${name} has not been created`;
   }
@@ -130,21 +165,32 @@ export async function main() {
   const project = core.getInput("project", { required: true });
   const version = core.getInput("version", { required: true });
   const octokit = createOctokit({ token: core.getInput("token") });
-  const result = await run(
-    {
-      trainRepository,
-      trainBranch,
-      train,
-      project,
-      version,
-      releaseRepository: core.getInput("release-repository", {
-        required: true,
-      }),
-      releaseBranch,
-      deploymentDestination: destination,
-    },
-    { octokit },
-  );
+  let result;
+  try {
+    result = await run(
+      {
+        trainRepository,
+        trainBranch,
+        train,
+        project,
+        version,
+        releaseRepository: core.getInput("release-repository", {
+          required: true,
+        }),
+        releaseBranch,
+        deploymentDestination: destination,
+      },
+      { octokit },
+    );
+  } catch (error) {
+    if (error instanceof JoinClosedError) {
+      core.setOutput("joined", "false");
+      addSummary(
+        `${summaryLine({ outcome: "join-closed", trainBranch, trainUrl, joinDate: error.joinDate })}\n`,
+      );
+    }
+    throw error;
+  }
   core.setOutput("joined", String(result.joined));
   const outcome = result.joined ? "joined" : "already-joined";
   core.info(
