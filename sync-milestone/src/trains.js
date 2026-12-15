@@ -61,3 +61,16 @@ export function dateOf(value) {
 
 // A milestone is due at noon UTC, which is the same day in every time zone.
 export const noon = (date) => `${date}T12:00:00Z`;
+
+/**
+ * The join date of a train (schedule.participation.join) as YYYY-MM-DD, or "" if it has none.
+ * The day itself is still open, as for the action join-train.
+ */
+export function joinDate(train) {
+  const value = train?.train?.schedule?.participation?.join;
+  if (!value) {
+    return "";
+  }
+  const time = new Date(value);
+  return Number.isNaN(time.getTime()) ? "" : time.toISOString().slice(0, 10);
+}

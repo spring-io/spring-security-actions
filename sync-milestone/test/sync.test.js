@@ -25,6 +25,7 @@ function world({
   user,
   freezeRuns,
   failing,
+  branches = ["release/7.0.9", "release/7.0.9.1"],
 } = {}) {
   const oss = milestone(OSS, "7.0.9", {
     due_on: ossDue ? due(ossDue) : null,
@@ -37,7 +38,7 @@ function world({
       [OSS]: [oss],
       [HOST]: hotfix ? [mirror, fix] : [mirror],
     },
-    branches: ["release/7.0.9", "release/7.0.9.1"],
+    branches,
     versions: {
       [FROZEN]: "7.0.9-SNAPSHOT",
       [ACTIVE]: "7.0.9-SNAPSHOT",
@@ -105,10 +106,12 @@ describe("an OSS milestone with a due date", () => {
   it("has no line for a release that has not joined, and joins nothing itself", async () => {
     const { github, oss, mirror, fix, sync } = world();
     await sync({});
-    expect(oss.description).toBe("Notes of the release");
+    expect(oss.description).toBe(
+      "Release Train Requested: 2026.11.19\nNotes of the release",
+    );
     expect(mirror.due_on).toBe("2026-11-19T12:00:00Z");
     expect(fix.due_on).toBe("2026-12-24T12:00:00Z");
-    expect(fix.description).toBe("");
+    expect(fix.description).toBe("Release Train Requested: 2026.11.19");
     // a run by hand builds the release again: the dependencies of its train may have changed
     expect(dispatched(github)).toEqual([
       `rebuild ${FROZEN}`,
@@ -130,8 +133,10 @@ describe("an OSS milestone with a due date", () => {
       ref: FROZEN,
       inputs: undefined,
     });
-    // the line is written by the release workflow, once it has joined
-    expect(oss.description).toBe("Notes of the release");
+    // it asks for the train, and the line says that it joined once the release workflow has
+    expect(oss.description).toBe(
+      "Release Train Requested: 2026.11.19\nNotes of the release",
+    );
   });
 
   it("does not start it for a release that joined already", async () => {
@@ -189,11 +194,11 @@ describe("an OSS milestone with a due date", () => {
   });
 
   it("writes no error for a release branch that does not exist: it is not built, and so not joined", async () => {
-    const { oss, fix, sync } = world();
-    fix.description = "";
+    const { oss, fix, sync } = world({ branches: ["release/7.0.9"] });
     await sync({});
     expect(oss.description).not.toMatch(/ERROR/);
-    expect(fix.description).toBe("");
+    // a missing branch does not say that there is nothing to build: it asks for the train
+    expect(fix.description).toBe("Release Train Requested: 2026.11.19");
   });
 });
 
@@ -204,11 +209,15 @@ describe("a due date with no release train", () => {
     fix.due_on = "2026-12-24T12:00:00Z";
     await sync({ changes: { due_on: { from } } });
     expect(oss.due_on).toBe(due("2026-12-31"));
-    expect(oss.description).toBe("Notes of the release");
+    expect(oss.description).toBe(
+      "Release Train Requested: 2026.12.31\nINFO: The Release Train 2026.12.31 does not exist yet. The release will join it once it does.\nNotes of the release",
+    );
     expect(mirror.due_on).toBe("2026-12-31T12:00:00Z");
     // the due date of the hotfix comes from the train, which is not there: it is left
     expect(fix.due_on).toBe("2026-12-24T12:00:00Z");
-    expect(fix.description).toBe("");
+    expect(fix.description).toBe(
+      "Release Train Requested: 2026.12.31\nINFO: The Release Train 2026.12.31 does not exist yet. The release will join it once it does.",
+    );
     expect(github.dispatches).toEqual([]);
   });
 
@@ -260,8 +269,10 @@ describe("the due date of an OSS milestone changes", () => {
       "release-train": "2026.11.19",
       "release-train-repository": TRAINS,
     });
-    // the old line is gone, and the new one comes with the join
-    expect(oss.description).toBe("Notes of the release");
+    // the old train is left, and the new one is asked for until the join
+    expect(oss.description).toBe(
+      "Release Train Requested: 2026.12.17\nNotes of the release",
+    );
     expect(mirror.due_on).toBe("2026-12-17T12:00:00Z");
     expect(fix.due_on).toBe("2027-01-21T12:00:00Z");
   });
@@ -415,7 +426,7 @@ describe("a ! at the start of the description of an edit of the user of the toke
       repository: HOST,
       description: "whatever",
     });
-    expect(fix.description).toBe("Release Train: 2026.11.19");
+    expect(fix.description).toBe("Release Train: 2026.11.19\nwhatever");
   });
 
   it("is all there is to it when nothing follows: the description is just !", async () => {
@@ -575,8 +586,10 @@ describe("a long-term support milestone", () => {
     });
     await sync({ changes: { description: { from: "5.8.30" } } });
     expect(found.due_on).toBe("2026-12-24T12:00:00Z");
-    // the line is what was typed, and is left as it is
-    expect(found.description).toBe("5.8.30\nRelease Train: 2026.11.19");
+    // the line that was typed asks for the train, and is the first line until the join
+    expect(found.description).toBe(
+      "Release Train Requested: 2026.11.19\n5.8.30",
+    );
     expect(dispatched(github)).toEqual([`rebuild ${LTS}`]);
   });
 
@@ -623,7 +636,9 @@ describe("a long-term support milestone", () => {
     });
     // it leaves the train that it was in, and keeps the line and the due date
     expect(dispatched(github)).toEqual(["leave release/5.8.30"]);
-    expect(found.description).toBe("Notes\nRelease Train: 2026.12.31");
+    expect(found.description).toBe(
+      "Release Train Requested: 2026.12.31\nINFO: The Release Train 2026.12.31 does not exist yet. The release will join it once it does.\nNotes",
+    );
     expect(found.due_on).toBe("2026-12-24T12:00:00Z");
   });
 
@@ -652,8 +667,9 @@ describe("a long-term support milestone", () => {
       changes: { description: { from: "Release Train: 2026.11.19" } },
     });
     expect(github.dispatches).toEqual([]);
+    // the error is next to the state, and does not take its place
     expect(found.description).toBe(
-      "ERROR: Cannot leave the Release Train 2026.11.19: it is ready",
+      "Release Train: 2026.12.17\nERROR: Cannot leave the Release Train 2026.11.19: it is ready",
     );
   });
 

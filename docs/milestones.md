@@ -19,16 +19,31 @@ A freeze from `7.0.9-SNAPSHOT` to `7.0.10-SNAPSHOT` closes `7.0.9` (OSS), `7.0.9
 
 The **due date of the OSS milestone** of a release is the date of its release train: `2026-11-19` is the train `2026.11.19`, the branch of that name in the release train repository. The release (`release/7.0.9`) joins it, and the hotfix (`release/7.0.9.1`) joins it too, **through the release workflow**, once it has built the branch against the train. A release that is not built is not joined: a hotfix has no branch when the active branch has nothing that the frozen one lacks, and that is not an error. The milestone of the hotfix is due on the **commercial general availability** of the train (`schedule.publication.commercial-general-availability`), and the commercial milestone `7.0.9` is due when the OSS one is.
 
-The description of the milestones says which train they are in, once the train says that the release has joined, so that it can be seen, and left when the due date changes. A release that is not in a train has no line:
+The description of the milestones says whether they asked for a train and whether they joined it. The handler owns its first lines, and keeps the rest:
+
+| The line | Meaning |
+|---|---|
+| `Release Train Requested: 2026.11.19` | the release asked for the train (a due date, a typed line, or the bulk move), and has not joined |
+| `Release Train: 2026.11.19` | the train says that the release joined |
+| `Hotfix: no changes. ...` | written by the release workflow, which compared the active branch with the frozen one and found nothing to build: it says whether the hotfix will join the train of its OSS version if changes are made. A missing branch alone does not say it (the hotfix may not be built yet) |
+| `INFO: ...` | why a request waits: the train does not exist yet. Not an error |
+| `ERROR: ...` | what stops it: the join date passed, the support ended, the hotfix is not aligned, the train is ready. **Next to the state line, never in its place, and it fails the build** |
+
+The full table, with an example of every state, is in [the README of sync-milestone](../sync-milestone/README.md#the-header-of-a-description). A release that is not in a train has no lines. A person asks for a train with the due date of the OSS milestone, or by typing `Release Train Requested: <train>` on any milestone.
 
 | The milestone | Its description |
 |---|---|
-| OSS `7.0.9` | `Release Train: 2026.11.19` as the first line, and any text after it |
-| commercial `7.0.9` | the same first line as the OSS milestone (`Release Train: 2026.11.19`, or its `ERROR:` line), and `OSS milestone: <url>` after any text |
-| commercial `7.0.9.1` | `Release Train: 2026.11.19` |
-| commercial `5.8.30` (long-term support) | typed by a person, with the line `Release Train: 2026.11.19`, anywhere in it |
+| OSS `7.0.9` | the state line first, then any text after it |
+| commercial `7.0.9` | the same header as the OSS milestone, and `OSS milestone: <url>` after any text |
+| commercial `7.0.9.1` | the state line, or the `Hotfix:` line |
+| commercial `5.8.30` (long-term support) | typed by a person, with the line `Release Train Requested: 2026.11.19`, anywhere in it |
 
-A long-term support version has no OSS milestone, so its line is what names its train, and its due date follows. The first line of the OSS milestone is the handler's: a line typed there is put back.
+A long-term support version has no OSS milestone, so its line is what names its train, and its due date follows. A typed `Release Train:` is put back to what the train says.
+
+Two more checks fail the build, and each has an override that is a line of the milestone, and is said in the error:
+
+- **The support timeline.** The due date must be on or before the end of the support of the generation (the OSS end for an OSS milestone, the commercial end for a hotfix or long-term support), from the Spring projects API. `Support Override: <reason>` allows it.
+- **The hotfix and the next patch.** When `7.0.9.1` joined, `7.0.10` is due on the commercial general availability of its train. The commercial `7.0.10` asks for the train of that date until OSS has its milestone, which the code freeze makes from it (due date and description). If the OSS due date is another, the commercial milestone has the error. `Alignment Override: <reason>` allows it.
 
 ## What happens when a milestone is edited
 
@@ -46,17 +61,20 @@ It never leaves a train that the release did not join, it never joins a train it
 
 ### When it cannot
 
-Two errors are written into a description. Two things are **not** errors:
+Errors are written next to the state, and **every one fails the run** that finds it (it does everything else first), so we are notified. Two things are **not** errors:
 
-- **A due date whose train does not exist (yet)** is kept. The milestones have no train line, the release leaves the train it was in, and nothing is rebuilt until the train exists. The nightly run, or a run by hand with no milestone, finds the train later.
-- **A release branch that does not exist.** Not building a branch means not joining it, on purpose: a hotfix with nothing to build has none. Nothing is written, and the release workflow ends with "Nothing to build", which is a success.
+- **A due date whose train does not exist (yet)** is kept. The milestones ask for the train, with an `INFO:` line that says that they will join it once it exists. Nothing is rebuilt until it does. The nightly run, or a run by hand with no milestone, finds the train later.
+- **A release branch that does not exist.** Not building a branch means not joining it, on purpose: a hotfix with nothing to build has none, and says so. The release workflow ends with "Nothing to build", which is a success.
 
-| The description | What happened | What to do |
+| The error line | What happened | What to do |
 |---|---|---|
-| `ERROR: Cannot leave the Release Train 2026.11.19: it is ready` | The release is ready in the train that the due date moved it out of, and a ready train cannot be left. Nothing else was changed. | Sort it out in the release train, then edit the milestone again. |
+| `ERROR: Cannot leave the Release Train 2026.11.19: it is ready` | The release is ready in the train that the due date moved it out of, and a ready train cannot be left. It keeps `Release Train: 2026.11.19`. | Sort it out in the release train, then edit the milestone again. |
 | `ERROR: The Release Train 2026.11.19 has no commercial-general-availability` | The hotfix has no date to be due on. | Add `schedule.publication.commercial-general-availability` to the train. |
+| `ERROR: The join date of the Release Train 2026.11.19 (2026-11-04) has passed` | The train is closed to new releases. It keeps its request. | Ask for the next train (move the due date), or have the join date of the train moved. |
+| `ERROR: OSS support of 7.0.x ended on ...` (or `Commercial support`) | The due date is after the end of the support of the generation. | Move the due date, or add `Support Override: <reason>`. |
+| `ERROR: OSS 7.0.10 is due ..., but hotfix 7.0.9.1 joined ...` | The OSS milestone of the next patch is not due on the commercial general availability of the train of the hotfix. | Set the due date that the error says, or add `Alignment Override: <reason>`. |
 
-The release workflow ([release-branches](release-branches.md)) runs the same action after the release joins (`dispatch: false`, which assumes the release joined): it writes the `Release Train:` line.
+The release workflow ([release-branches](release-branches.md)) runs the same action after the release joins (`dispatch: false`, which assumes the release joined, unless the join failed: `join-failed`): it writes the `Release Train:` line, or leaves the request with its error.
 
 ## Setup
 
@@ -162,7 +180,7 @@ Run `sync-milestone` of the commercial repository from the Actions tab (**Run wo
 
 With no milestone the run starts with the step `ensure-milestones`, from the version of `gradle.properties` as the branches are now: it closes the milestones that are done, makes what is missing (a tracker that was never made), and says what is not as it should be. The summary of that step comes first. Then the trains are synced, and all the release branches are built again. A dry run writes nothing and runs nothing: the summary lists, for each milestone, what it would change (`would change spring-projects/spring-security 7.0.9: description is now: Release Train: 2026.11.19`), which releases would leave a train, and which branches it would build again, and ends with the totals. A real run does the same, and the totals say what was done.
 
-All of them means the open milestones that have a release, in the OSS repository (each with its commercial milestone and its hotfix), and the open commercial milestones of long-term support (those with no OSS milestone, that have a `Release Train:` line or a long-term support branch). Closed milestones, the milestones that track the next release (`7.0.10`), titles that are not the version of a release (`7.0.x`), and an OSS milestone that has no due date and no `Release Train:` line (it has never been in a train, and its commercial milestone may be one that was released long ago) are left out. It knows no previous due date, so a release leaves the train that its description names. It writes the line of a release that the train says has joined.
+All of them means the open milestones that have a release, in the OSS repository (each with its commercial milestone and its hotfix), and the open commercial milestones of long-term support (those with no OSS milestone, that have a `Release Train:` or `Release Train Requested:` line or a long-term support branch). Closed milestones, the milestones that track the next release (`7.0.10`), titles that are not the version of a release (`7.0.x`), and an OSS milestone that has no due date and no request (it has never been in a train, and its commercial milestone may be one that was released long ago) are left out. It knows no previous due date, so a release leaves the train that its description names. It writes the line of a release that the train says has joined.
 
 A run for one milestone builds its releases again (`would be rebuilt (requested)` in a dry run), because the dependency updates of its train may have changed. An edit builds them again only when it changed the train (`(train changed)`): a typo in the description starts nothing.
 
@@ -182,7 +200,7 @@ The current releases are the release of each frozen branch (`7.0.10`, `7.1.4`, `
 The run, in order:
 
 1. Each release leaves the train that its old due date, or its line, names, if it joined it. One that is ready there cannot: its description says `ERROR: Cannot leave...`, and nothing else of it changes.
-2. The due date of the OSS milestone is set to the date of the train, the commercial milestone follows, and the hotfix is due on the commercial general availability of the train. A long-term support milestone gets the line `Release Train: 2026.12.17` (the rest of its description is kept), and its due date follows the train.
+2. The due date of the OSS milestone is set to the date of the train, the commercial milestone follows, and the hotfix is due on the commercial general availability of the train. A long-term support milestone gets the line `Release Train Requested: 2026.12.17` (the rest of its description is kept), and its due date follows the train.
 3. The release workflow is started on the embargoed branches of those releases (frozen and long-term support first, then the active ones for the hotfixes), and the run waits for them. Nothing else is built.
 4. The lines `Release Train: ...` are written for what has joined, in the same run, hotfixes included. A hotfix with nothing to build has its due date only.
 
@@ -246,11 +264,11 @@ An edit by the user of the token is the handler's own, and is ignored. If you ar
 
 ```
 Due date:     2026-11-19
-Description:  !Release Train: 2026.11.19
+Description:  !Release Train Requested: 2026.11.19
               Notes of the release
 ```
 
-becomes `Release Train: 2026.11.19` and the notes, once the release has joined. If there are no notes, the description is just `!`: that is enough, and it becomes `Release Train: 2026.11.19`. The edit that takes the `!` out is the handler's own, and is ignored, so it runs once. Only the first character of the description counts, and a `!` typed by another user is not taken out.
+becomes `Release Train Requested: 2026.11.19` and the notes, and `Release Train: 2026.11.19` once the release has joined. If there are no notes, the description is just `!`: that is enough, and it becomes `Release Train Requested: 2026.11.19`. The edit that takes the `!` out is the handler's own, and is ignored, so it runs once. Only the first character of the description counts, and a `!` typed by another user is not taken out.
 
 ## Reading a run
 

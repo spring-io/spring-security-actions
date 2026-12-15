@@ -137,10 +137,10 @@ describe("syncAll", () => {
     ).toEqual(["oss 7.0.9", "oss 7.1.3", "host 5.8.30"]);
     expect(github.updates).toEqual([]);
     expect(github.dispatches).toEqual([]);
-    // the OSS milestone, the mirror and the hotfix of each of the two releases
+    // the OSS milestone, the mirror and the hotfix of each of the two releases, and the tracker of 7.0.10 (its hotfix joined)
     expect(totals).toEqual({
       milestones: 3,
-      descriptions: 6,
+      descriptions: 7,
       dueDates: 1,
       leaves: 0,
       rebuilds: 0,
@@ -204,7 +204,7 @@ describe("syncAll", () => {
       { repository: OSS, ...common },
       { octokit: github },
     );
-    expect(first.totals.descriptions).toBe(6);
+    expect(first.totals.descriptions).toBe(7);
     expect(oss["7.0.9"].description).toBe("Release Train: 2026.11.19");
     expect(host.h709.description).toBe("Release Train: 2026.11.19");
     expect(host.m709.description).toMatch(
@@ -280,7 +280,7 @@ describe("syncAll with a release train", () => {
     // the hotfix is due on the commercial general availability of the train, at once
     expect(host.h709.due_on).toBe("2027-01-21T12:00:00Z");
     expect(host.h713.due_on).toBe("2027-01-21T12:00:00Z");
-    expect(host.lts.description).toBe("Release Train: 2026.12.17");
+    expect(host.lts.description).toBe("Release Train Requested: 2026.12.17");
     // the trackers of the next train, and what is not a release, are not touched
     expect(oss.undated.due_on).toBeNull();
     expect(host.tracker.due_on).toBe("2026-12-17T12:00:00Z");
@@ -293,11 +293,13 @@ describe("syncAll with a release train", () => {
     ).toEqual([]);
   });
 
-  it("does not write a train line that the train does not say yet: that is after the rebuild", async () => {
+  it("asks for the train, and does not say that it joined until the train says it: that is after the rebuild", async () => {
     const { github, oss, host } = project();
     await run(github);
-    expect(oss["7.0.9"].description).toBe("");
-    expect(host.h709.description).toBe("");
+    expect(oss["7.0.9"].description).toBe(
+      "Release Train Requested: 2026.12.17",
+    );
+    expect(host.h709.description).toBe("Release Train Requested: 2026.12.17");
   });
 
   it("makes the releases leave the train that they are in, and only that one", async () => {
@@ -339,8 +341,9 @@ describe("syncAll with a release train", () => {
       },
     });
     await syncAll({ ...options, versions: ["7.0.9"] }, { octokit: github });
+    // the error is next to the state: it is still in the train that it cannot leave
     expect(oss["7.0.9"].description).toBe(
-      "ERROR: Cannot leave the Release Train 2026.10.22: it is ready",
+      "Release Train: 2026.10.22\nERROR: Cannot leave the Release Train 2026.10.22: it is ready",
     );
     expect(oss["7.0.9"].due_on).toBe("2026-11-19T00:00:00Z");
     expect(github.dispatches).toEqual([]);
@@ -356,7 +359,9 @@ describe("syncAll with a release train", () => {
     const lts = project();
     const named = await run(lts.github, { versions: ["5.8.30"] });
     expect(named.only).toEqual(["5.8.30"]);
-    expect(lts.host.lts.description).toBe("Release Train: 2026.12.17");
+    expect(lts.host.lts.description).toBe(
+      "Release Train Requested: 2026.12.17",
+    );
   });
 
   it("fails for a version that is not an open milestone of a release", async () => {
@@ -439,7 +444,7 @@ describe("renderAll", () => {
     expect(markdown).toContain("- would change");
     expect(markdown).toContain("- nothing to change");
     expect(markdown).toContain(
-      "**Totals:** 3 milestones looked at. 6 descriptions would change, 1 due date, 0 releases would leave a train.",
+      "**Totals:** 3 milestones looked at. 7 descriptions would change, 1 due date, 0 releases would leave a train.",
     );
   });
 

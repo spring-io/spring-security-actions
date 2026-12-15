@@ -1,15 +1,19 @@
 import { describe, expect, it } from "vitest";
 import {
+  overrideOf,
+  parseDescription,
+  requestedTrainOf,
+  stateOf,
   trainOf,
   trainOfDate,
-  withFirstLine,
+  withHeader,
   withLink,
-  withTrainLine,
 } from "../src/descriptions.js";
 
 describe("trainOf", () => {
   it.each([
     ["Release Train: 2026.11.19", "2026.11.19"],
+    ["Release Train Requested: 2026.11.19", "2026.11.19"],
     ["Notes\nrelease train: 2026.11.19\nmore", "2026.11.19"],
     ["Release Train: nonsense", ""],
     ["ERROR: The Release Train 2026.11.19 doesn't exist", ""],
@@ -28,53 +32,124 @@ describe("trainOfDate", () => {
   });
 });
 
-describe("withFirstLine", () => {
-  it("sets the first line of an empty description", () => {
-    expect(withFirstLine("", "Release Train: 2026.11.19")).toBe(
-      "Release Train: 2026.11.19",
+describe("stateOf", () => {
+  it("tells a request from a join", () => {
+    expect(stateOf("Release Train Requested: 2026.11.19")).toEqual({
+      kind: "requested",
+      train: "2026.11.19",
+    });
+    expect(stateOf("Notes\nRelease Train: 2026.11.19")).toEqual({
+      kind: "joined",
+      train: "2026.11.19",
+    });
+    expect(stateOf("Release Train Requested: nonsense")).toBeNull();
+    expect(requestedTrainOf("Release Train: 2026.11.19")).toBe("");
+    expect(requestedTrainOf("Release Train Requested: 2026.11.19")).toBe(
+      "2026.11.19",
     );
-  });
-
-  it("replaces a train line or an error line, and keeps the text after it", () => {
-    expect(
-      withFirstLine(
-        "Release Train: 2026.10.22\nNotes",
-        "Release Train: 2026.11.19",
-      ),
-    ).toBe("Release Train: 2026.11.19\nNotes");
-    expect(
-      withFirstLine("ERROR: nope\n\nNotes", "Release Train: 2026.11.19"),
-    ).toBe("Release Train: 2026.11.19\nNotes");
-  });
-
-  it("puts the line before text that is not a managed line", () => {
-    expect(withFirstLine("Notes", "Release Train: 2026.11.19")).toBe(
-      "Release Train: 2026.11.19\nNotes",
-    );
-  });
-
-  it("takes the line out, and keeps the text", () => {
-    expect(withFirstLine("Release Train: 2026.11.19\nNotes", "")).toBe("Notes");
-    expect(withFirstLine("ERROR: nope", "")).toBe("");
-    expect(withFirstLine("Notes", "")).toBe("Notes");
   });
 });
 
-describe("withTrainLine", () => {
-  it("replaces the line wherever it is, and keeps the rest", () => {
+describe("overrideOf", () => {
+  it("is the reason of the line, anywhere", () => {
     expect(
-      withTrainLine(
-        "5.8.30 LTS\nRelease Train: 2026.10.22\nSee notes",
-        "ERROR: x",
-      ),
-    ).toBe("5.8.30 LTS\nERROR: x\nSee notes");
+      overrideOf("Notes\nSupport Override: agreed by the board", "Support"),
+    ).toBe("agreed by the board");
+    expect(overrideOf("Support Override:", "Support")).toBe(
+      "(no reason given)",
+    );
+    expect(overrideOf("Alignment Override: x", "Support")).toBe("");
+    expect(overrideOf(undefined, "Support")).toBe("");
+  });
+});
+
+describe("withHeader", () => {
+  const joined = { kind: "joined", train: "2026.11.19" };
+  const requested = { kind: "requested", train: "2026.11.19" };
+
+  it("writes the state into an empty description", () => {
+    expect(withHeader("", { state: requested })).toBe(
+      "Release Train Requested: 2026.11.19",
+    );
   });
 
-  it("adds the line at the start if there is none, and takes it out", () => {
-    expect(withTrainLine("Notes", "Release Train: 2026.11.19")).toBe(
+  it("keeps the notes, and puts the header before them", () => {
+    expect(withHeader("Notes", { state: joined })).toBe(
       "Release Train: 2026.11.19\nNotes",
     );
-    expect(withTrainLine("A\nRelease Train: 2026.11.19\nB", "")).toBe("A\nB");
+  });
+
+  it("changes a request into a join, and keeps the errors that are not replaced", () => {
+    const description =
+      "Release Train Requested: 2026.11.19\nERROR: Something\nNotes";
+    expect(withHeader(description, { state: joined })).toBe(
+      "Release Train: 2026.11.19\nERROR: Something\nNotes",
+    );
+  });
+
+  it("puts an error next to the state, and never in place of it", () => {
+    expect(
+      withHeader("Release Train: 2026.11.19\nNotes", {
+        errors: ["ERROR: Cannot leave"],
+      }),
+    ).toBe("Release Train: 2026.11.19\nERROR: Cannot leave\nNotes");
+  });
+
+  it("orders the state, the hotfix line, the infos and the errors", () => {
+    expect(
+      withHeader("Notes", {
+        errors: ["ERROR: e"],
+        infos: ["INFO: i"],
+        hotfix: "Hotfix: no changes.",
+        state: requested,
+      }),
+    ).toBe(
+      "Release Train Requested: 2026.11.19\nHotfix: no changes.\nINFO: i\nERROR: e\nNotes",
+    );
+  });
+
+  it("takes the header out, and keeps the text", () => {
+    expect(
+      withHeader("Release Train: 2026.11.19\nERROR: nope\nNotes", {
+        state: null,
+        errors: [],
+      }),
+    ).toBe("Notes");
+  });
+
+  it("moves a request that was typed in the text into the header", () => {
+    expect(
+      withHeader("5.8.30 LTS\nRelease Train Requested: 2026.12.17\nSee notes", {
+        infos: [],
+      }),
+    ).toBe("Release Train Requested: 2026.12.17\n5.8.30 LTS\nSee notes");
+  });
+
+  it("replaces the errors with a function of the ones it has", () => {
+    expect(
+      withHeader("ERROR: a\nERROR: b", {
+        errors: (list) => list.filter((e) => e !== "ERROR: a"),
+      }),
+    ).toBe("ERROR: b");
+  });
+
+  it("leaves what it is not given as it is, and a second run changes nothing", () => {
+    const once = withHeader("Notes", {
+      state: requested,
+      errors: ["ERROR: e"],
+    });
+    expect(withHeader(once, { state: requested, errors: ["ERROR: e"] })).toBe(
+      once,
+    );
+    expect(parseDescription(once).rest).toBe("Notes");
+  });
+
+  it("keeps the lines that a person typed after the header", () => {
+    expect(
+      withHeader("Notes\nSupport Override: board agreed", { state: requested }),
+    ).toBe(
+      "Release Train Requested: 2026.11.19\nNotes\nSupport Override: board agreed",
+    );
   });
 });
 

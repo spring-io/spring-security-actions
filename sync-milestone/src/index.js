@@ -64,6 +64,30 @@ export async function verdictOf(octokit, { repository, milestone, sender }) {
   return { skip: !override, override };
 }
 
+/**
+ * Every ERROR that a run wrote into a milestone fails it, so that we are notified: the run
+ * does everything else first, and says each of them here. A dry run only says them.
+ */
+export function failOnErrors(errors, { dryRun = false } = {}) {
+  if (errors.length === 0 || dryRun) {
+    return;
+  }
+  throw new Error(
+    `${errors.length} ${errors.length === 1 ? "error" : "errors"} written to the milestones:\n${errors
+      .map(
+        (e) =>
+          `- ${e.repository} ${e.title}: ${e.text.replace(/^ERROR: /, "")}`,
+      )
+      .join("\n")}`,
+  );
+}
+
+/** The dependencies of a run that check the support timeline: the API, and the clock. */
+const supportOf = () => ({
+  fetch: globalThis.fetch,
+  supportApiUrl: core.getInput("support-api-url") || undefined,
+});
+
 const plural = (n, word) =>
   `${n} ${n === 1 ? word : word.replace(/ch$/, "che") + "s"}`;
 
@@ -78,6 +102,7 @@ export function renderAll({
   totals,
   rebuilds = [],
   notes = [],
+  errors = [],
 }) {
   const lines = [
     `# Sync of all the milestones of ${repository}${dryRun ? "     DRY RUN: nothing was written or run" : ""}`,
@@ -104,6 +129,16 @@ export function renderAll({
   }
   if (notes.length > 0) {
     lines.push(...notes.map((n) => `- ${n}`), "");
+  }
+  if (errors.length > 0) {
+    lines.push("## Errors", "");
+    lines.push(
+      ...errors.map(
+        (e) =>
+          `- **${e.repository} ${e.title}**: ${e.text.replace(/^ERROR: /, "")}`,
+      ),
+      "",
+    );
   }
   const verb = dryRun ? "would" : "did";
   lines.push(
@@ -141,7 +176,7 @@ async function mainAll(octokit, repository) {
       train,
       versions: parseVersions(core.getInput("milestones")),
     },
-    { octokit, log: (line) => core.info(line) },
+    { octokit, log: (line) => core.info(line), ...supportOf() },
   );
   // all the releases are built again, as the nightly run does: the trains may have new dependencies
   // (`dispatch` false runs nothing). A release that is moved into a train builds its own only.
@@ -169,7 +204,7 @@ async function mainAll(octokit, repository) {
       );
     } else {
       for (const result of results) {
-        const { actions, events } = await syncMilestone(
+        const { actions, events, errors } = await syncMilestone(
           {
             repository: result.repository,
             milestone: result.title,
@@ -178,10 +213,11 @@ async function mainAll(octokit, repository) {
             dispatch,
             rebuild: false,
           },
-          { octokit, log: (line) => core.info(line) },
+          { octokit, log: (line) => core.info(line), ...supportOf() },
         );
         result.actions.push(...actions);
         result.events.push(...events);
+        result.errors = errors;
       }
     }
   }
@@ -201,6 +237,7 @@ async function mainAll(octokit, repository) {
       totals: totalsOf(results),
       rebuilds,
       notes,
+      errors: allErrors(results),
     }),
   );
   const failed = rebuilds.filter((r) => r.result === "failed");
@@ -209,6 +246,18 @@ async function mainAll(octokit, repository) {
       `The release workflow failed on ${failed.length} ${failed.length === 1 ? "branch" : "branches"}: ${failed.map((r) => `${r.branch} (${r.reason})`).join("; ")}`,
     );
   }
+  failOnErrors(allErrors(results), { dryRun });
+}
+
+/** The errors of all the milestones of a run, each once. */
+function allErrors(results) {
+  const seen = new Set();
+  return results
+    .flatMap((r) => r.errors ?? [])
+    .filter((e) => {
+      const key = `${e.repository}|${e.title}|${e.text}`;
+      return seen.has(key) ? false : seen.add(key);
+    });
 }
 
 /**
@@ -272,7 +321,7 @@ export async function main() {
     return;
   }
   const { oss } = repositoriesOf(repository);
-  const { actions } = await syncMilestone(
+  const { actions, errors } = await syncMilestone(
     {
       repository,
       milestone: title,
@@ -281,10 +330,15 @@ export async function main() {
       trainRepository:
         core.getInput("release-train-repository") || "spring-io/release-train",
       dispatch: core.getInput("dispatch") !== "false",
+      joinFailed: core.getInput("join-failed") === "true",
+      fromTrain: core.getInput("from-train") === "true",
+      hotfixNoChanges: { true: true, false: false }[
+        core.getInput("hotfix-no-changes")
+      ],
       override: verdict.override,
       dryRun: core.getInput("dry-run") === "true",
     },
-    { octokit, log: (line) => core.info(line) },
+    { octokit, log: (line) => core.info(line), ...supportOf() },
   );
   core.setOutput("skipped", "false");
   core.setOutput("changed", String(actions.length > 0));
@@ -293,8 +347,13 @@ export async function main() {
       actions.length > 0
         ? actions.map((a) => `- ${a}`).join("\n")
         : "Nothing to change"
-    }\n`,
+    }\n${
+      errors.length > 0
+        ? `\n### Errors\n\n${errors.map((e) => `- ${e.repository} ${e.title}: ${e.text.replace(/^ERROR: /, "")}`).join("\n")}\n`
+        : ""
+    }`,
   );
+  failOnErrors(errors, { dryRun: core.getInput("dry-run") === "true" });
 }
 
 if (isMain(import.meta.url)) {
