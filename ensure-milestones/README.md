@@ -10,7 +10,7 @@ The active embargoed branch is at the version of the release that the frozen bra
 |---|---|---|
 | closed | `7.0.9` (the release before) | OSS |
 | closed | `7.0.9.1` (the hotfix of the release before), `7.0.10` (the tracker of the release that ships next) | commercial |
-| made, if missing | `7.0.10` | OSS |
+| made, if missing | `7.0.10` | OSS, with the **due date and description of the commercial `7.0.10`**, which exists first and says which release train it asks for (its link to OSS, and what is about the hotfix, are not copied: the OSS milestone is public) |
 | made, if missing | `7.0.10.1`, `7.0.11` (the trackers of the new active branch) | commercial |
 | link added to the description | the commercial `7.0.10` gets `OSS milestone: <url of OSS 7.0.10>` | commercial |
 
