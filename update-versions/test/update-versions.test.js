@@ -266,6 +266,17 @@ describe("updateVersions", () => {
       expect(read(directory)).toBe(catalog);
     });
 
+    it("says what git said, so that the cause can be read", () => {
+      const directory = repo({ identity: false });
+      withoutIdentity(() =>
+        expect(() =>
+          updateVersions({ directory, tomlPath: TOML, changes }),
+        ).toThrow(
+          /What git said: git .*var GIT_(COMMITTER|AUTHOR)_IDENT failed/,
+        ),
+      );
+    });
+
     it("does not need it when there is nothing to commit", () => {
       const directory = repo({ identity: false });
       withoutIdentity(() =>
