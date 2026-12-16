@@ -33,9 +33,9 @@ export function requireIdentity(directory) {
       "GIT_COMMITTER_IDENT",
     );
     git(directory, "-c", "user.useConfigOnly=true", "var", "GIT_AUTHOR_IDENT");
-  } catch {
+  } catch (error) {
     throw new Error(
-      "git does not know who commits: set user.name and user.email (git config), for example to github-actions[bot] and 41898282+github-actions[bot]@users.noreply.github.com",
+      `git does not know who commits: set user.name and user.email (git config), for example to github-actions[bot] and 41898282+github-actions[bot]@users.noreply.github.com. What git said: ${error.message}`,
     );
   }
 }
