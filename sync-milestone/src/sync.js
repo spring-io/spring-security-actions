@@ -9,6 +9,7 @@ import {
   notAligned,
   overrideOf,
   parseDescription,
+  releaseBlocked,
   requestedTrainOf,
   stateOf,
   supportEnded,
@@ -742,6 +743,17 @@ export async function syncMilestone(
       }
     }
 
+    // A hotfix is built on its release, so it cannot join where the release cannot
+    if (hotfix && ossErrors.length > 0 && name && train?.found) {
+      hotHeader = {
+        ...hotHeader,
+        errors: [
+          ...hotHeader.errors,
+          releaseBlocked({ release: ossTitle, hotfix: hotTitle, train: name }),
+        ],
+      };
+      hotBlocked = true;
+    }
     const alignment = await alignmentErrorsFor(ossTitle);
     await write(oss, found, {
       description: withHeader(found.description, {

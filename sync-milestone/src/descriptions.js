@@ -41,6 +41,9 @@ export const supportEnded = ({ kind, generation, end, due }) =>
 export const nextSupportEnded = ({ generation, end, next, due, hotfix }) =>
   `ERROR: OSS support of ${generation} ended on ${end}, before ${next} (${due}), the next release that ${hotfix} implies. Add 'Support Override: <reason>' to join anyway`;
 
+export const releaseBlocked = ({ release, hotfix, train }) =>
+  `ERROR: ${release} cannot join Release Train ${train} (its milestone says why), so its hotfix ${hotfix} cannot join it either`;
+
 export const supportUnknown = ({ project, generation }) =>
   `ERROR: ${project} has no generation ${generation} in the Spring projects API, so its support dates cannot be checked. Add 'Support Override: <reason>' to join anyway`;
 

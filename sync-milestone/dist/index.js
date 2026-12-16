@@ -45208,6 +45208,9 @@ const supportEnded = ({ kind, generation, end, due }) =>
 const nextSupportEnded = ({ generation, end, next, due, hotfix }) =>
   `ERROR: OSS support of ${generation} ended on ${end}, before ${next} (${due}), the next release that ${hotfix} implies. Add 'Support Override: <reason>' to join anyway`;
 
+const releaseBlocked = ({ release, hotfix, train }) =>
+  `ERROR: ${release} cannot join Release Train ${train} (its milestone says why), so its hotfix ${hotfix} cannot join it either`;
+
 const supportUnknown = ({ project, generation }) =>
   `ERROR: ${project} has no generation ${generation} in the Spring projects API, so its support dates cannot be checked. Add 'Support Override: <reason>' to join anyway`;
 
@@ -46589,6 +46592,17 @@ async function syncMilestone(
       }
     }
 
+    // A hotfix is built on its release, so it cannot join where the release cannot
+    if (hotfix && ossErrors.length > 0 && name && train?.found) {
+      hotHeader = {
+        ...hotHeader,
+        errors: [
+          ...hotHeader.errors,
+          releaseBlocked({ release: ossTitle, hotfix: hotTitle, train: name }),
+        ],
+      };
+      hotBlocked = true;
+    }
     const alignment = await alignmentErrorsFor(ossTitle);
     await write(oss, found, {
       description: withHeader(found.description, {
