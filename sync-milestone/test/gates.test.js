@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { failOnErrors } from "../src/index.js";
-import { syncMilestone } from "../src/sync.js";
+import { syncAll, syncMilestone } from "../src/sync.js";
 import {
   HOST,
   OSS,
@@ -658,5 +658,72 @@ describe("a hotfix of a release that cannot join", () => {
     const { errors } = await sync({}, { fetch: open });
     expect(errors).toEqual([]);
     expect(fix.description).not.toMatch(/ERROR/);
+  });
+});
+
+describe("a generation that is long-term support now", () => {
+  // 7.0.x was OSS, with a hotfix 7.0.10.1, and has an embargoed/lts branch now: 7.0.11 is a release of it
+  function lts7() {
+    const found = milestone(HOST, "7.0.11");
+    const hotfix = milestone(HOST, "7.0.10.1", { state: "closed" });
+    const github = fakeGitHub({
+      milestones: { [OSS]: [], [HOST]: [hotfix, found] },
+      branches: ["release/7.0.11"],
+      versions: { "embargoed/lts/7.0.x": "7.0.11-SNAPSHOT" },
+      trains: {
+        "2027.01.21": trainYaml({ availability: "2027-02-18" }),
+      },
+    });
+    return { github, found };
+  }
+
+  it("is moved into a train, and is no tracker", async () => {
+    const { github, found } = lts7();
+    await syncMilestone(
+      {
+        repository: HOST,
+        milestone: "7.0.11",
+        project: "spring-security",
+        trainRepository: TRAINS,
+        train: "2027.01.21",
+        rebuild: false,
+      },
+      { octokit: github, sleep: async () => {}, intervalMs: 0 },
+    );
+    expect(found.description).toBe("Release Train Requested: 2027.01.21");
+    expect(found.due_on).toBe("2027-02-18T12:00:00Z");
+  });
+
+  it("is selected for the run with no milestone when it names a train", async () => {
+    const { github, found } = lts7();
+    found.description = "Release Train Requested: 2027.01.21";
+    const { targets } = await syncAll(
+      {
+        repository: OSS,
+        project: "spring-security",
+        trainRepository: TRAINS,
+        dryRun: true,
+      },
+      { octokit: github },
+    );
+    expect(targets.map((t) => t.title)).toEqual(["7.0.11"]);
+  });
+
+  it("is not taken for a tracker when it has the line of a train, but no long-term support branch", async () => {
+    const { github, found } = lts7();
+    found.description = "Release Train Requested: 2027.01.21";
+    github.rest.repos.getBranch = async () => {
+      throw Object.assign(new Error("Not Found"), { status: 404 });
+    };
+    const { targets } = await syncAll(
+      {
+        repository: OSS,
+        project: "spring-security",
+        trainRepository: TRAINS,
+        dryRun: true,
+      },
+      { octokit: github },
+    );
+    expect(targets).toEqual([]);
   });
 });

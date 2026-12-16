@@ -910,7 +910,8 @@ export async function syncMilestone(
     }
   };
 
-  // the commercial milestone of the next patch, while OSS has none: it is no long-term support
+  // the commercial milestone of the next patch, while OSS has none: it is no long-term support (a
+  // generation that has an embargoed/lts branch has none: that is checked first)
   const isTracker = async (candidate) => {
     const before = previousPatch(candidate);
     return Boolean(before) && Boolean(await find(host, `${before}.1`));
@@ -944,17 +945,18 @@ export async function syncMilestone(
     }
   } else if (await find(oss, title)) {
     await syncRelease(title, { fromOss: false });
+  } else if (
+    (await isLts(octokit, host, title)) ||
+    (!(await isTracker(title)) &&
+      (trainOf((await find(host, title))?.description) ||
+        trainOf(changes?.description?.from)))
+  ) {
+    // long-term support: it has a branch for it, or its description names a train
+    await syncLts(title);
   } else if (await isTracker(title)) {
     note(
       `${title} is the tracker of the next release, which the hotfix of the patch before it marks: nothing to do`,
     );
-  } else if (
-    (await isLts(octokit, host, title)) ||
-    trainOf((await find(host, title))?.description) ||
-    trainOf(changes?.description?.from)
-  ) {
-    // long-term support: it has a branch for it, or its description names a train
-    await syncLts(title);
   } else {
     note(
       `${title} is not a milestone of OSS, and ${host} has no long-term support branch for it: nothing to do`,
@@ -1115,18 +1117,19 @@ export async function syncAll(
       ...(
         await Promise.all(
           hostOpen
-            .filter(
-              (m) =>
-                PATCH.test(m.title) &&
-                !known.has(m.title) &&
-                !hostTitles.has(`${previousPatch(m.title)}.1`),
-            )
+            .filter((m) => PATCH.test(m.title) && !known.has(m.title))
             .sort(byVersion)
-            .map(async (m) =>
-              trainOf(m.description) || (await isLts(octokit, host, m.title))
+            .map(async (m) => {
+              // a generation with a long-term support branch is one, whatever hotfixes it had while it was OSS
+              if (await isLts(octokit, host, m.title)) {
+                return { repository: host, title: m.title };
+              }
+              // the tracker of the next release (the hotfix of the patch before it exists) is not
+              const tracker = hostTitles.has(`${previousPatch(m.title)}.1`);
+              return !tracker && trainOf(m.description)
                 ? { repository: host, title: m.title }
-                : undefined,
-            ),
+                : undefined;
+            }),
         )
       ).filter(Boolean),
     ];
