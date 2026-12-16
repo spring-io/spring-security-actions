@@ -89,6 +89,13 @@ export async function run(
   const generation = generationOf(version);
   const generations = await readGenerations({ apiUrl, project }, { fetch });
   const found = generations.find((g) => g.name === generation);
+  if (!found && /-(M|RC)\d+$/.test(version)) {
+    // a milestone or a release candidate of a generation that is not announced yet has no support dates
+    warn(
+      `${project} has no generation ${generation} in the Spring projects API yet: the support of ${version} is not checked`,
+    );
+    return { generation, ossSupportEnd: "" };
+  }
   if (!found) {
     throw new Error(
       `${project} has no generation ${generation} in the Spring projects API (${apiUrl})`,
