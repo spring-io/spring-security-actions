@@ -249,7 +249,14 @@ describe("updateVersions", () => {
       try {
         return action();
       } finally {
-        process.env = keep;
+        // Restores the variables in place. Assigning a new object to process.env makes a
+        // child process, in Node 24.24, see the variables of before the assignment.
+        for (const name of Object.keys(process.env)) {
+          if (!(name in keep)) {
+            delete process.env[name];
+          }
+        }
+        Object.assign(process.env, keep);
       }
     };
 
@@ -288,19 +295,6 @@ describe("updateVersions", () => {
             requireIssue: false,
           }),
         ).toEqual([]),
-      );
-    });
-
-    it("takes the identity of the variables", () => {
-      const directory = repo({ identity: false });
-      withoutIdentity(() => {
-        process.env.GIT_AUTHOR_NAME = process.env.GIT_COMMITTER_NAME = "Bot";
-        process.env.GIT_AUTHOR_EMAIL = process.env.GIT_COMMITTER_EMAIL =
-          "bot@example.com";
-        updateVersions({ directory, tomlPath: TOML, changes });
-      });
-      expect(git(directory, "log", "-1", "--format=%an <%ae>")).toBe(
-        "Bot <bot@example.com>",
       );
     });
   });
@@ -350,6 +344,54 @@ describe.each([["src/index.js"], ["dist/index.js"]])(
       expect(result.stdout).toContain(
         "::error::The update of reactor has no issue",
       );
+      expect(git(directory, "rev-list", "--count", "HEAD")).toBe("1");
+    });
+
+    // GitHub runs the action as a program, with the variables of its step: no git
+    // configuration, and the identity in GIT_AUTHOR_* and GIT_COMMITTER_*.
+    const noGitConfig = {
+      GIT_CONFIG_GLOBAL: "/dev/null",
+      GIT_CONFIG_SYSTEM: "/dev/null",
+    };
+
+    it("takes the identity of the variables", async () => {
+      const directory = repo({ identity: false });
+      const result = await runAction(
+        entry,
+        {
+          versions: JSON.stringify({
+            micrometer: { version: "1.16.8", issue: 124 },
+          }),
+          path: directory,
+        },
+        {
+          ...noGitConfig,
+          GIT_AUTHOR_NAME: "Bot",
+          GIT_AUTHOR_EMAIL: "bot@example.com",
+          GIT_COMMITTER_NAME: "Bot",
+          GIT_COMMITTER_EMAIL: "bot@example.com",
+        },
+      );
+      expect(result.code).toBe(0);
+      expect(git(directory, "log", "-1", "--format=%an <%ae>")).toBe(
+        "Bot <bot@example.com>",
+      );
+    });
+
+    it("fails with what to do when git does not know who commits", async () => {
+      const directory = repo({ identity: false });
+      const result = await runAction(
+        entry,
+        {
+          versions: JSON.stringify({
+            micrometer: { version: "1.16.8", issue: 124 },
+          }),
+          path: directory,
+        },
+        noGitConfig,
+      );
+      expect(result.code).toBe(1);
+      expect(result.stdout).toContain("git does not know who commits");
       expect(git(directory, "rev-list", "--count", "HEAD")).toBe("1");
     });
 
