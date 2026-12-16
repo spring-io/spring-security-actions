@@ -202,3 +202,28 @@ describe("the release that a hotfix implies", () => {
     ).rejects.toThrow("is not a hotfix");
   });
 });
+
+describe("a pre-release of a generation that the API does not list", () => {
+  const fetch = async () => ({
+    ok: true,
+    json: async () => ({ _embedded: { generations: [] } }),
+  });
+  const options = { project: "spring-security", date: "2026-12-17" };
+
+  it("is not checked, and says so", async () => {
+    const warnings = [];
+    await expect(
+      run(
+        { ...options, version: "7.3.0-M1" },
+        { fetch, warn: (m) => warnings.push(m) },
+      ),
+    ).resolves.toMatchObject({ generation: "7.3.x" });
+    expect(warnings[0]).toContain("has no generation 7.3.x");
+  });
+
+  it("still fails for a version that is not a pre-release", async () => {
+    await expect(
+      run({ ...options, version: "7.3.0" }, { fetch }),
+    ).rejects.toThrow("has no generation 7.3.x");
+  });
+});

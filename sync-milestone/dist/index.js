@@ -45885,6 +45885,7 @@ const LEAVE_WORKFLOW = "release-train-leave.yml";
 
 const RELEASE = /^\d+\.\d+\.\d+(-(M|RC)\d+)?$/;
 const PATCH = /^\d+\.\d+\.\d+$/;
+const PRERELEASE = /-(M|RC)\d+$/;
 const HOTFIX = /^\d+\.\d+\.\d+\.\d+$/;
 
 const previousPatch = (title) => {
@@ -46211,6 +46212,11 @@ async function syncMilestone(
       { fetch, cache: generations },
     );
     if (result.ok) {
+      return [];
+    }
+    // a milestone or a release candidate of a generation that the API does not list yet (7.3.0-M1) has
+    // no support dates to be checked against
+    if (result.reason === "unknown" && PRERELEASE.test(version)) {
       return [];
     }
     const reason = descriptions

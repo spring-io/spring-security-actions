@@ -727,3 +727,54 @@ describe("a generation that is long-term support now", () => {
     expect(targets).toEqual([]);
   });
 });
+
+describe("a pre-release of a generation that the API does not list yet", () => {
+  it("has no support dates to check: no error for a milestone", async () => {
+    const m1 = milestone(OSS, "7.0.9-M1", { due_on: due("2026-11-19") });
+    const github = fakeGitHub({
+      milestones: { [OSS]: [m1], [HOST]: [] },
+      trains: { "2026.11.19": trainYaml({ availability: "2026-12-17" }) },
+    });
+    const none = async () => ({
+      ok: true,
+      json: async () => ({ _embedded: { generations: [] } }),
+    });
+    const { errors } = await syncMilestone(
+      {
+        repository: OSS,
+        milestone: "7.0.9-M1",
+        project: "spring-security",
+        trainRepository: TRAINS,
+        rebuild: false,
+      },
+      { octokit: github, fetch: none, today: () => "2026-11-01" },
+    );
+    expect(errors).toEqual([]);
+    expect(m1.description).toBe("Release Train Requested: 2026.11.19");
+  });
+
+  it("still fails for a version of a generation that the API does not list", async () => {
+    const m = milestone(OSS, "7.0.9", { due_on: due("2026-11-19") });
+    const github = fakeGitHub({
+      milestones: { [OSS]: [m], [HOST]: [] },
+      trains: { "2026.11.19": trainYaml({ availability: "2026-12-17" }) },
+    });
+    const none = async () => ({
+      ok: true,
+      json: async () => ({ _embedded: { generations: [] } }),
+    });
+    const { errors } = await syncMilestone(
+      {
+        repository: OSS,
+        milestone: "7.0.9",
+        project: "spring-security",
+        trainRepository: TRAINS,
+        rebuild: false,
+      },
+      { octokit: github, fetch: none, today: () => "2026-11-01" },
+    );
+    expect(errors.map((e) => e.text).join()).toContain(
+      "has no generation 7.0.x",
+    );
+  });
+});
