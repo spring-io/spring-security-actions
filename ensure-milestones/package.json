@@ -19,8 +19,8 @@
     "@octokit/rest": "^22.0.1"
   },
   "devDependencies": {
-    "@vercel/ncc": "0.45.0",
-    "prettier": "3.9.10",
-    "vitest": "^5.0.0"
+    "@vercel/ncc": "0.45.1",
+    "prettier": "3.10.3",
+    "vitest": "^5.1.2"
   }
 }
