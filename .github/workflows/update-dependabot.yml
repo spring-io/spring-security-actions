@@ -1,0 +1,119 @@
+name: update-dependabot
+
+# Keeps `.github/dependabot.yml` in step with the supported branches of a project: it runs the action
+# spring-io/github-actions/update-dependabot, which renders `.github/specs/dependabot.spec.yml` into
+# it, and when the file changed, it pushes the branch `update-dependabot` and opens a pull request for
+# it (one that is open already is left alone, with the branch updated).
+#
+# It is made not to turn a project red:
+#
+#   - A project with no `.github/dependabot.yml` does not use dependabot, so there is nothing to do:
+#     the run is cancelled (grey, no notification), every time.
+#   - A project that has `.github/dependabot.yml` and no spec gets a pull request that adds the spec,
+#     as a copy of the file. With no templates in it, it renders the same file, so no other pull
+#     request follows until the spec is edited to have them.
+#
+# This is a reusable workflow: a project calls it from a workflow on its default branch (a schedule
+# only runs there), see the spec update-dependabot.spec.yml. The caller must grant `contents: write`,
+# `pull-requests: write` and `actions: write` (to cancel the run), which the job needs; the token of
+# the run does the rest.
+
+on:
+  workflow_call:
+    inputs:
+      runs-on:
+        description: "The runner of the job: a label, such as ubuntu22-2-8 for the runners of the organization. A caller that passes an empty value, as a variable that is not set is, gets the default"
+        type: string
+        required: false
+        default: ubuntu-latest
+
+permissions:
+  contents: read
+
+jobs:
+  update-dependabot:
+    name: Update dependabot.yml
+    runs-on: ${{ inputs.runs-on || 'ubuntu-latest' }}
+    permissions:
+      actions: write
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # No dependabot.yml: the project does not use dependabot. Cancelling is asynchronous, so the
+      # step waits for it; if it cannot cancel (no permission), the other steps are skipped instead,
+      # so that the run is never red for it.
+      - name: Check that the project uses dependabot
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ -f .github/dependabot.yml ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          echo "enabled=false" >> "$GITHUB_OUTPUT"
+          echo "No .github/dependabot.yml: this project does not use dependabot, cancelling"
+          if gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"; then
+            sleep 60
+          fi
+      # A dependabot.yml with no spec: the spec starts as a copy of it, which renders the same file.
+      - name: Start the spec from dependabot.yml
+        id: bootstrap
+        if: ${{ steps.check.outputs.enabled == 'true' }}
+        run: |
+          spec=.github/specs/dependabot.spec.yml
+          if [ -f "$spec" ]; then
+            echo "created=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          mkdir -p .github/specs
+          cp .github/dependabot.yml "$spec"
+          echo "created=true" >> "$GITHUB_OUTPUT"
+      - if: ${{ steps.check.outputs.enabled == 'true' }}
+        uses: spring-io/github-actions/update-dependabot@5caba18f0b4141f3a32b1bc9f5f3f82169b0b6ac # v1.0.1
+      - name: Create Pull Request
+        if: ${{ steps.check.outputs.enabled == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SPEC_CREATED: ${{ steps.bootstrap.outputs.created }}
+        run: |
+          files=(.github/dependabot.yml .github/specs/dependabot.spec.yml)
+
+          git add -N "${files[@]}"
+
+          if git diff --quiet -- "${files[@]}"; then
+            echo "No changes to .github/dependabot.yml"
+            exit 0
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+          if [ "$SPEC_CREATED" = "true" ]; then
+            title='Add .github/specs/dependabot.spec.yml'
+            body='Adds `.github/specs/dependabot.spec.yml`, which the Update Dependabot workflow renders into `.github/dependabot.yml`. It starts as a copy of the current `.github/dependabot.yml`, so it has no templates and changes nothing: edit it to use the Mustache values of the [update-dependabot](https://github.com/spring-io/github-actions/tree/main/update-dependabot) action (such as the supported branches) for `.github/dependabot.yml` to follow them.'
+          else
+            title='Update .github/dependabot.yml'
+            body='Updates `.github/dependabot.yml` to reflect the current set of supported branches.'
+          fi
+
+          branch=update-dependabot
+          git checkout -B "$branch"
+          git add "${files[@]}"
+          git commit -m "$title"
+          git push --force origin "$branch"
+
+          if gh pr list --head "$branch" --state open --json number --jq '.[0].number' | grep -q .; then
+            echo "Pull request already open for $branch"
+            exit 0
+          fi
+
+          gh pr create \
+            --title "$title" \
+            --body "$body" \
+            --head "$branch" \
+            --label 'type: task' \
+            --label 'in: build'

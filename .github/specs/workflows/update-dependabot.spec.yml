@@ -1,0 +1,29 @@
+<<#workflow.generator.branch.main>>
+name: Update Dependabot
+
+# Keeps .github/dependabot.yml in step with the supported branches: it opens a pull request when
+# the file changes. What it does is in the reusable workflow that does it, in the repository
+# spring-io/spring-security-actions, which is called at the commit of a tag. A project with no
+# .github/dependabot.yml does not use dependabot: the run is cancelled, not red. A schedule only runs
+# the file of the default branch, so this file is only on main.
+
+on:
+  schedule:
+    - cron: '33 5 * * 1' # Once per week, Monday at 5:33am UTC
+  workflow_dispatch: # Manual trigger
+
+permissions:
+  contents: read
+
+jobs:
+  update-dependabot:
+    name: Update dependabot.yml
+    if: ${{ github.event.repository.fork == false }}
+    permissions:
+      actions: write
+      contents: write
+      pull-requests: write
+    uses: spring-io/spring-security-actions/.github/workflows/update-dependabot.yml
+    with:
+      runs-on: ${{ vars.UBUNTU_RUNS_ON }}
+<</workflow.generator.branch.main>>

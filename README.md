@@ -57,6 +57,8 @@ They are written in JavaScript (Node 24), and every one of them is **self contai
 
 [`ensure-cve-issues.yml`](.github/workflows/ensure-cve-issues.yml) is a reusable workflow for a push to an active branch: it makes a closed issue for every `Fixes CVE-ID` that the push has, in the milestones that it ships in (the hotfix and the next release). [docs/cve-issues.md](docs/cve-issues.md) is the guide, with the caller.
 
+[`update-dependabot.yml`](.github/workflows/update-dependabot.yml) is a reusable workflow that keeps `.github/dependabot.yml` in step with the supported branches of a project: it runs `spring-io/github-actions/update-dependabot` and opens a pull request when the file changes (a project with no `dependabot.yml` has its run cancelled, not failed). A project calls it from a scheduled workflow on its default branch.
+
 [`code-freeze.yml`](.github/workflows/code-freeze.yml) is a reusable workflow for the code freeze of a project: it moves every branch to its next development version, merges forward, marks the releases ready and pushes, with a dry run that is on by default. [docs/code-freeze.md](docs/code-freeze.md) is the guide, with the caller (on the default branch of the commercial repository), and the guarantee that nothing commercial reaches OSS.
 
 [`sync-milestone.yml`](.github/workflows/sync-milestone.yml) is a reusable workflow that runs when a milestone is edited, in the OSS repository or in the commercial one: the release joins the release train of the due date of its milestone (and leaves the one it was in), and the milestones of the commercial repository follow. [docs/milestones.md](docs/milestones.md) is the guide, with the two callers.
