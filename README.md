@@ -21,6 +21,7 @@ They are written in JavaScript (Node 24), and every one of them is **self contai
 | [`compute-release-version`](compute-release-version/README.md) | The release version of a snapshot version, and its due date, from the milestones of a repository. |
 | [`compute-tag-versions`](compute-tag-versions/README.md) | The release version and the snapshot version of a tag. |
 | [`copy-milestone-issues`](copy-milestone-issues/README.md) | Copies the issues and the pull requests of a milestone to another repository, as issues, and comments on each original with the link to its copy. |
+| [`create-dependabot-pull-request`](create-dependabot-pull-request/README.md) | Commits `.github/dependabot.yml` (and its spec) to the branch `update-dependabot` and opens a pull request for it, when the files changed. |
 | [`delete-branches`](delete-branches/README.md) | Deletes branches of a repository, all at once or none (`git push --atomic --delete`). |
 | [`ensure-cve-issues`](ensure-cve-issues/README.md) | A closed issue for every CVE fix of a push, in the milestones that it ships in (the hotfix and the next release). It makes the ones that are missing. |
 | [`ensure-dependency-issues`](ensure-dependency-issues/README.md) | An issue for every dependency update, in a milestone. It makes the ones that are missing. |

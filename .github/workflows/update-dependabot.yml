@@ -74,46 +74,7 @@ jobs:
           echo "created=true" >> "$GITHUB_OUTPUT"
       - if: ${{ steps.check.outputs.enabled == 'true' }}
         uses: spring-io/github-actions/update-dependabot@5caba18f0b4141f3a32b1bc9f5f3f82169b0b6ac # v1.0.1
-      - name: Create Pull Request
-        if: ${{ steps.check.outputs.enabled == 'true' }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-          SPEC_CREATED: ${{ steps.bootstrap.outputs.created }}
-        run: |
-          files=(.github/dependabot.yml .github/specs/dependabot.spec.yml)
-
-          git add -N "${files[@]}"
-
-          if git diff --quiet -- "${files[@]}"; then
-            echo "No changes to .github/dependabot.yml"
-            exit 0
-          fi
-
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-
-          if [ "$SPEC_CREATED" = "true" ]; then
-            title='Add .github/specs/dependabot.spec.yml'
-            body='Adds `.github/specs/dependabot.spec.yml`, which the Update Dependabot workflow renders into `.github/dependabot.yml`. It starts as a copy of the current `.github/dependabot.yml`, so it has no templates and changes nothing: edit it to use the Mustache values of the [update-dependabot](https://github.com/spring-io/github-actions/tree/main/update-dependabot) action (such as the supported branches) for `.github/dependabot.yml` to follow them.'
-          else
-            title='Update .github/dependabot.yml'
-            body='Updates `.github/dependabot.yml` to reflect the current set of supported branches.'
-          fi
-
-          branch=update-dependabot
-          git checkout -B "$branch"
-          git add "${files[@]}"
-          git commit -m "$title"
-          git push --force origin "$branch"
-
-          if gh pr list --head "$branch" --state open --json number --jq '.[0].number' | grep -q .; then
-            echo "Pull request already open for $branch"
-            exit 0
-          fi
-
-          gh pr create \
-            --title "$title" \
-            --body "$body" \
-            --head "$branch" \
-            --label 'type: task' \
-            --label 'in: build'
+      - if: ${{ steps.check.outputs.enabled == 'true' }}
+        uses: $/create-dependabot-pull-request
+        with:
+          spec-created: ${{ steps.bootstrap.outputs.created }}
