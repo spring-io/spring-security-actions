@@ -1,0 +1,58 @@
+name: "create-dependabot-pull-request"
+description: "Commits .github/dependabot.yml (and its spec) to the branch update-dependabot and opens a pull request for it, if the files changed"
+
+inputs:
+  spec-created:
+    description: "Whether the spec was just started as a copy of dependabot.yml ('true'), which gives the pull request the text that explains the spec."
+    required: false
+    default: "false"
+  token:
+    description: "The token that pushes the branch and opens the pull request."
+    required: false
+    default: ${{ github.token }}
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        SPEC_CREATED: ${{ inputs.spec-created }}
+      run: |
+        files=(.github/dependabot.yml .github/specs/dependabot.spec.yml)
+
+        git add -N "${files[@]}"
+
+        if git diff --quiet -- "${files[@]}"; then
+          echo "No changes to .github/dependabot.yml"
+          exit 0
+        fi
+
+        git config user.name "github-actions[bot]"
+        git config user.email "github-actions[bot]@users.noreply.github.com"
+
+        if [ "$SPEC_CREATED" = "true" ]; then
+          title='Add .github/specs/dependabot.spec.yml'
+          body_file="$GITHUB_ACTION_PATH/body-add-spec.md"
+        else
+          title='Update .github/dependabot.yml'
+          body_file="$GITHUB_ACTION_PATH/body-update.md"
+        fi
+
+        branch=update-dependabot
+        git checkout -B "$branch"
+        git add "${files[@]}"
+        git commit -m "$title"
+        git push --force origin "$branch"
+
+        if gh pr list --head "$branch" --state open --json number --jq '.[0].number' | grep -q .; then
+          echo "Pull request already open for $branch"
+          exit 0
+        fi
+
+        gh pr create \
+          --title "$title" \
+          --body-file "$body_file" \
+          --head "$branch" \
+          --label 'type: task' \
+          --label 'in: build'
