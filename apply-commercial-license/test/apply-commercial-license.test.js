@@ -630,6 +630,39 @@ describe("the commercial notice", () => {
     expect(commercialNotice(SECURITY_NOTICE)).toBe(SECURITY_COMMERCIAL);
   });
 
+  it("makes the commercial NOTICE of Spring Security from its whole OSS NOTICE, with single blank lines", () => {
+    const jbcrypt = `This product includes jBCrypt (org.springframework.security.crypto.bcrypt.BCrypt):
+
+Copyright (c) 2006 Damien Miller <djm@mindrot.org>
+
+Permission to use, copy, modify, and distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+`;
+    const oss = `Copyright 2004-present the original author or authors.
+
+This product includes software developed by the Spring project
+(https://spring.io/).
+
+${jbcrypt}`;
+    const commercial = `Copyright 2004-present Broadcom Inc. and/or its subsidiaries. All Rights Reserved.
+
+This product is derived from open-source software developed by
+the Spring project (https://spring.io/).
+Copyright 2004-present the original author or authors.
+
+${jbcrypt}`;
+    expect(commercialNotice(oss)).toBe(commercial);
+  });
+
   it("is the same rule for the notice of another project, with another holder", () => {
     const reactor = `Copyright 2013-present VMware, Inc. or its affiliates, All Rights Reserved.
 
