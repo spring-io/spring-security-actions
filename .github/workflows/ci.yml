@@ -25,8 +25,8 @@ jobs:
     steps:
       - name: Check out the commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-      - name: Check that the release and the code freeze workflows have no script, only actions
-        run: "! grep -nE '^[[:space:]]+run:' .github/workflows/release-branches.yml .github/workflows/code-freeze.yml"
+      - name: Check that the release, the code freeze and the create generation workflows have no script, only actions
+        run: "! grep -nE '^[[:space:]]+run:' .github/workflows/release-branches.yml .github/workflows/code-freeze.yml .github/workflows/create-generation.yml"
       # $/ is the commit that is running, so a workflow that is called at a commit has exactly the
       # actions of that commit. A pin of spring-io/spring-security-actions would be another commit.
       - name: Check that the workflows use the actions of this repository with $/, not at a commit

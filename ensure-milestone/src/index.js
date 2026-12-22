@@ -11,10 +11,24 @@ const NOON = "T12:00:00Z";
  * any. The description is only for a milestone that is created: one that exists is not given it.
  * With a due date (YYYY-MM-DD), the milestone is due that day, at noon UTC: one that is due
  * another day, or has none, is changed, so that it follows the milestone that the date is of.
- * Without one, a milestone that exists is not changed. It returns { created, changed, url }.
+ * Without one, a milestone that exists is not changed.
+ *
+ * With `close`, the milestone is closed once it is there, whether it was open or made now. One
+ * that is closed already is left alone, as it is the state that is wanted. With `dryRun`
+ * nothing is written, and the result says what would be done.
+ *
+ * It returns { created, changed, closed, url }. `closed` is true if the milestone was (or, in a
+ * dry run, would be) closed by this run, and not if it was closed already.
  */
 export async function run(
-  { repository, milestone, dueDate = "", description = "" },
+  {
+    repository,
+    milestone,
+    dueDate = "",
+    description = "",
+    close = false,
+    dryRun = false,
+  },
   { octokit },
 ) {
   if (dueDate && !/^\d{4}-\d{2}-\d{2}$/.test(dueDate)) {
@@ -33,24 +47,30 @@ export async function run(
   const found = milestones.find((m) => m.title === milestone);
   if (found) {
     const previous = found.due_on ? found.due_on.slice(0, 10) : "";
-    if (!dueDate || previous === dueDate) {
-      return { created: false, changed: false, url: found.html_url ?? "" };
+    const changed = Boolean(dueDate) && previous !== dueDate;
+    const closed = close && found.state !== "closed";
+    if (!dryRun && (changed || closed)) {
+      await call(
+        `Updating the milestone ${milestone} of ${repository}`,
+        octokit.rest.issues.updateMilestone({
+          owner,
+          repo,
+          milestone_number: found.number,
+          ...(changed && { due_on: `${dueDate}${NOON}` }),
+          ...(closed && { state: "closed" }),
+        }),
+      );
     }
-    await call(
-      `Setting the due date of the milestone ${milestone} of ${repository}`,
-      octokit.rest.issues.updateMilestone({
-        owner,
-        repo,
-        milestone_number: found.number,
-        due_on: `${dueDate}${NOON}`,
-      }),
-    );
     return {
       created: false,
-      changed: true,
-      previous,
+      changed,
+      closed,
+      ...(changed && { previous }),
       url: found.html_url ?? "",
     };
+  }
+  if (dryRun) {
+    return { created: true, changed: false, closed: close, url: "" };
   }
   const { data } = await call(
     `Creating the milestone ${milestone} of ${repository}`,
@@ -62,7 +82,23 @@ export async function run(
       ...(dueDate && { due_on: `${dueDate}${NOON}` }),
     }),
   );
-  return { created: true, changed: false, url: data.html_url ?? "" };
+  if (close) {
+    await call(
+      `Closing the milestone ${milestone} of ${repository}`,
+      octokit.rest.issues.updateMilestone({
+        owner,
+        repo,
+        milestone_number: data.number,
+        state: "closed",
+      }),
+    );
+  }
+  return {
+    created: true,
+    changed: false,
+    closed: close,
+    url: data.html_url ?? "",
+  };
 }
 
 export async function main() {
@@ -70,26 +106,42 @@ export async function main() {
   const milestone = core.getInput("milestone", { required: true });
   const dueDate = core.getInput("due-date");
   const description = core.getInput("description");
+  const close = core.getInput("close").trim().toLowerCase() === "true";
+  const dryRun = core.getInput("dry-run").trim().toLowerCase() === "true";
   const octokit = createOctokit({ token: core.getInput("token") });
   const result = await run(
-    { repository, milestone, dueDate, description },
+    { repository, milestone, dueDate, description, close, dryRun },
     { octokit },
   );
   core.setOutput("created", String(result.created));
   core.setOutput("changed", String(result.changed));
+  core.setOutput("closed", String(result.closed));
   core.setOutput("milestone-url", result.url);
+  const would = dryRun ? "Would be" : "Was";
   if (result.created) {
     core.notice(
-      `Created the milestone ${milestone} in ${repository}, ${dueDate ? `due ${dueDate}` : "with no due date"}`,
-      { title: "Milestone created" },
+      `${dryRun ? "Would create" : "Created"} the milestone ${milestone} in ${repository}, ${dueDate ? `due ${dueDate}` : "with no due date"}`,
+      { title: dryRun ? "Milestone to create" : "Milestone created" },
     );
   } else if (result.changed) {
     core.notice(
-      `The milestone ${milestone} of ${repository} was due ${result.previous || "on no date"} and is now due ${dueDate}, as the milestone that it follows`,
+      `The milestone ${milestone} of ${repository} was due ${result.previous || "on no date"} and ${dryRun ? "would be" : "is"} now due ${dueDate}, as the milestone that it follows`,
       { title: "Milestone due date" },
     );
   } else {
     core.info(`${repository} has the milestone ${milestone} already`);
+  }
+  if (close) {
+    if (result.closed) {
+      core.notice(
+        `The milestone ${milestone} of ${repository} ${would.toLowerCase()} closed`,
+        { title: dryRun ? "Milestone to close" : "Milestone closed" },
+      );
+    } else {
+      core.info(
+        `The milestone ${milestone} of ${repository} is closed already`,
+      );
+    }
   }
 }
 

@@ -13,6 +13,7 @@ They are written in JavaScript (Node 24), and every one of them is **self contai
 | [`align-milestone`](align-milestone/README.md) | Sets the due date of the milestone of a hotfix to the commercial general availability of its release train. |
 | [`apply-commercial-license`](apply-commercial-license/README.md) | Changes a repository to the commercial license, for a hotfix: the headers (one year) and `etc/checkstyle/header.txt` of a project that has the license in each file, `LICENSE`, `NOTICE` and the license of the POM. |
 | [`apply-freeze`](apply-freeze/README.md) | Makes the merges and the version commits of a code freeze, locally, in the order that keeps commercial code out of OSS. |
+| [`apply-generation`](apply-generation/README.md) | Makes a new generation locally: its branches, the version commit and the What's New commit on OSS `main`, and the merges forward into the embargoed `main` branches. |
 | [`backup-branches`](backup-branches/README.md) | Backs up branches that are going to be deleted, in a clone with only those branches, with the commands to restore them. |
 | [`check-not-ready`](check-not-ready/README.md) | Fails if the release train has the release as ready already. |
 | [`check-oss-support`](check-oss-support/README.md) | Fails if the OSS support of the generation of a version ends before a date, from the Spring projects API. |
@@ -29,6 +30,7 @@ They are written in JavaScript (Node 24), and every one of them is **self contai
 | [`dispatch-post-publish`](dispatch-post-publish/README.md) | Asks the commercial repository to run Post Publish for the release train of a tag that was pushed, by dispatching the event `post-publish` to it. |
 | [`export-merges`](export-merges/README.md) | Exports the branches that `merge-tag` made, in a clone of their own with a README, to look at in a dry run (it has no remote and no command that pushes). |
 | [`freeze-summary`](freeze-summary/README.md) | Writes the summary of a code freeze. |
+| [`generation-summary`](generation-summary/README.md) | Writes the summary of the creation of a generation, and fails if it has problems. |
 | [`git-identity`](git-identity/README.md) | Sets who commits: `github-actions[bot]` by default. |
 | [`join-train`](join-train/README.md) | Joins a release to the release train, by running the workflow Release Train - Join of the project on the release branch. |
 | [`list-branches`](list-branches/README.md) | The OSS and the commercial (long-term support) branches of a Spring project, from the Spring projects API, and the check of an override. |
@@ -39,10 +41,12 @@ They are written in JavaScript (Node 24), and every one of them is **self contai
 | [`name-repositories`](name-repositories/README.md) | The project and its OSS repository, from the commercial repository. |
 | [`ensure-milestones`](ensure-milestones/README.md) | Makes and closes the milestones of a project from the version of `gradle.properties` after a code freeze has bumped it (the release before is done, the next release and the trackers of the fixes of the active branch are made), with a dry run. |
 | [`plan-freeze`](plan-freeze/README.md) | Plans a code freeze: the next versions, the releases to mark ready, and everything that stops it. |
+| [`plan-generation`](plan-generation/README.md) | Plans a new generation: the branches, the next version of `main`, What's New and the milestones, and everything that stops it. |
 | [`plan-post-publish`](plan-post-publish/README.md) | Plans what happens after releases are made public: for a tag, or for every version of a release train, its kind, whether its issues are copied, the merges of its tag (or, in a dry run before the tag exists, of its release branch) and the branches to delete. |
 | [`plan-release-branches`](plan-release-branches/README.md) | What the push of an embargoed branch builds. |
 | [`push-branches`](push-branches/README.md) | Pushes branches at once or none, and summarizes them. |
 | [`push-freeze`](push-freeze/README.md) | Checks that no commercial code goes to OSS, and pushes the branches of a code freeze, atomically and without force. |
+| [`push-generation`](push-generation/README.md) | Checks that no commercial code goes to OSS, and pushes the branches of a new generation, atomically and without force, OSS first. |
 | [`push-merges`](push-merges/README.md) | Checks that no commercial code goes to OSS, and pushes the branches that a tag was merged into, OSS first, atomically and without force. |
 | [`ready-train`](ready-train/README.md) | Runs the workflow Release Train - Ready of the project on each release branch of a code freeze, and waits for it. |
 | [`set-version`](set-version/README.md) | Sets the version of `gradle.properties`, in a commit of its own. |
@@ -61,6 +65,8 @@ They are written in JavaScript (Node 24), and every one of them is **self contai
 [`update-dependabot.yml`](.github/workflows/update-dependabot.yml) is a reusable workflow that keeps `.github/dependabot.yml` in step with the supported branches of a project: it runs `spring-io/github-actions/update-dependabot` and opens a pull request when the file changes (a project with no `dependabot.yml` has its run cancelled, not failed). A project calls it from a scheduled workflow on its default branch.
 
 [`code-freeze.yml`](.github/workflows/code-freeze.yml) is a reusable workflow for the code freeze of a project: it moves every branch to its next development version, merges forward, marks the releases ready and pushes, with a dry run that is on by default. [docs/code-freeze.md](docs/code-freeze.md) is the guide, with the caller (on the default branch of the commercial repository), and the guarantee that nothing commercial reaches OSS.
+
+[`create-generation.yml`](.github/workflows/create-generation.yml) is a reusable workflow for a new generation of a project (`7.2.x`), run by hand in December and in June: it makes the generation branch and the embargoed ones, moves `main` to the next version, makes What's New an empty section, merges forward, and makes and closes the milestones, with a dry run that is on by default that lists every problem at once. [docs/create-generation.md](docs/create-generation.md) is the guide, with the caller.
 
 [`sync-milestone.yml`](.github/workflows/sync-milestone.yml) is a reusable workflow that runs when a milestone is edited, in the OSS repository or in the commercial one: the release joins the release train of the due date of its milestone (and leaves the one it was in), and the milestones of the commercial repository follow. [docs/milestones.md](docs/milestones.md) is the guide, with the two callers.
 

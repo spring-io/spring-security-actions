@@ -11,6 +11,9 @@ inputs:
   milestone:
     description: "The title of the milestone in both repositories, for example `7.0.1`. Several, one on each line, are copied one after the other."
     required: true
+  destination-milestone:
+    description: "The title of the milestone in the destination, if it is not the same as in the source (`7.3.0-M1` for `7.2.0`). Then the source and the destination may be the same repository. For one milestone only. A dry run does not need it to exist."
+    required: false
   dry-run:
     description: "true to write nothing and say, in the summary, what would be copied, with the labels that would be created."
     required: false

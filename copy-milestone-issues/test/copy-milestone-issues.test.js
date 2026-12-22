@@ -318,6 +318,69 @@ describe("copy-milestone-issues", () => {
     ).rejects.toThrow("both");
   });
 
+  it("copies to another milestone of the same repository", async () => {
+    const octokit = fakeOctokit({
+      items: [issue(586, { title: "Fix CVE-2026-41008" })],
+      sourceMilestones: [
+        { title: "7.2.0", number: 3 },
+        { title: "7.3.0-M1", number: 9 },
+      ],
+    });
+    const result = await run(
+      {
+        source,
+        destination: source,
+        milestone: "7.2.0",
+        destinationMilestone: "7.3.0-M1",
+      },
+      { octokit },
+    );
+    expect(octokit.created).toMatchObject([
+      { repo: "spring-security-commercial", milestone: 9 },
+    ]);
+    expect(result.copied).toMatchObject([
+      { from: `${source}#586`, to: `${source}#101` },
+    ]);
+  });
+
+  it("fails if the destination has no milestone of the title that destinationMilestone names", async () => {
+    const octokit = fakeOctokit({
+      items: [issue(1)],
+      sourceMilestones: [{ title: "7.2.0", number: 3 }],
+    });
+    await expect(
+      run(
+        {
+          source,
+          destination: source,
+          milestone: "7.2.0",
+          destinationMilestone: "7.3.0-M1",
+        },
+        { octokit },
+      ),
+    ).rejects.toThrow(`${source} has no milestone 7.3.0-M1: it is not created`);
+    expect(octokit.created).toEqual([]);
+  });
+
+  it("says in a dry run what would be copied, before the destination milestone is made", async () => {
+    const octokit = fakeOctokit({
+      items: [issue(586)],
+      sourceMilestones: [{ title: "7.2.0", number: 3 }],
+    });
+    const result = await run(
+      {
+        source,
+        destination: source,
+        milestone: "7.2.0",
+        destinationMilestone: "7.3.0-M1",
+        dryRun: true,
+      },
+      { octokit },
+    );
+    expect(result.copied).toHaveLength(1);
+    expect(octokit.created).toEqual([]);
+  });
+
   it("copies nothing from a milestone that has no issues", async () => {
     const octokit = fakeOctokit();
     expect(await run(input, { octokit })).toEqual({

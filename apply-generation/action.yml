@@ -1,0 +1,36 @@
+name: "apply-generation"
+description: "Makes a new generation locally: its branches, the version commit and the What's New commit on OSS main, and the merges forward into the embargoed main branches"
+
+inputs:
+  plan-file:
+    description: "The plan (the output `plan-file` of `plan-generation`). create-generation/plan.json in RUNNER_TEMP by default."
+    required: false
+  apply-file:
+    description: "Where to write what was done, as JSON. create-generation/apply.json in RUNNER_TEMP by default."
+    required: false
+  dry-run:
+    description: "`true` goes on with a plan that has problems, and does not fail for the problems that it finds (a merge that conflicts): they are in the file, and in the summary. Otherwise a problem fails the action."
+    required: false
+    default: "false"
+  commercial-remote:
+    description: "The remote of the commercial repository."
+    required: false
+    default: "origin"
+  oss-remote:
+    description: "The remote of the OSS repository, which `plan-generation` fetched."
+    required: false
+    default: "oss"
+  path:
+    description: "The directory of the clone of the commercial repository. It needs a clean working tree and an identity (`git-identity`)."
+    required: false
+    default: "."
+
+outputs:
+  apply-file:
+    description: "The file with what was done, as JSON: the refs of the branches before and after, the version commit, What's New, the merges, the commits that were made, and the problems."
+  problems:
+    description: "true if there are problems."
+
+runs:
+  using: "node24"
+  main: "dist/index.js"

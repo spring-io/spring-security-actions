@@ -1,0 +1,55 @@
+name: "plan-generation"
+description: "Plans a new generation: the branches, the next version of main, What's New and the milestones, and everything that stops it. It changes nothing but the OSS remote that it fetches"
+
+inputs:
+  oss-repository:
+    description: "The OSS repository (owner/repo), the one without -commercial (the output `oss-repository` of `name-repositories`)."
+    required: true
+  next-version:
+    description: "The version that main moves to, <major>.<minor>.0-SNAPSHOT. The next minor of the version of main (7.3.0-SNAPSHOT for 7.2.0-SNAPSHOT) if it is not given."
+    required: false
+  whats-new-file:
+    description: "The path of What's New in the repository (docs/modules/ROOT/pages/whats-new.adoc). Without it, What's New is left alone."
+    required: false
+  dry-run:
+    description: "`true` writes the plan with the problems and does not fail, so that the rest of a dry run can find more. Otherwise a problem fails the action, and nothing is done."
+    required: false
+    default: "false"
+  token:
+    description: "A token that can read the milestones of the OSS and of the commercial repository."
+    required: false
+  host-repository:
+    description: "The commercial repository (owner/repo) that runs the workflow. GITHUB_REPOSITORY by default. Its name must end with -commercial."
+    required: false
+  oss-url:
+    description: "The URL to fetch the OSS repository from. The server and `oss-repository` by default."
+    required: false
+  path:
+    description: "The directory of the clone of the commercial repository, with all its branches."
+    required: false
+    default: "."
+  plan-file:
+    description: "Where to write the plan, as JSON. create-generation/plan.json in RUNNER_TEMP by default."
+    required: false
+
+outputs:
+  plan-file:
+    description: "The file with the plan, as JSON: the versions, the branches, What's New, the milestones, and the problems. It is written even if there are problems."
+  generation:
+    description: "The generation, 7.2.x. Empty if the version of main could not be read."
+  old-version:
+    description: "The version of main without -SNAPSHOT, 7.2.0."
+  next-version:
+    description: "The version that main moves to, 7.3.0-SNAPSHOT."
+  frozen-milestone:
+    description: "The milestone of the frozen branch, 7.3.0-M1."
+  active-milestone:
+    description: "The milestone of the active branch, 7.3.0-M2."
+  copy-source:
+    description: "true if the commercial repository has the milestone that the issues are copied from (the old version, 7.2.0), false if the copy is left out."
+  problems:
+    description: "true if there are problems."
+
+runs:
+  using: "node24"
+  main: "dist/index.js"

@@ -14,6 +14,12 @@ inputs:
   description:
     description: "The description of the milestone, only if it is created: a milestone that exists keeps its own."
     required: false
+  close:
+    description: "`true` closes the milestone once it is there (one that is made is closed at once, and one that is closed already is left alone). The default is `false`."
+    required: false
+  dry-run:
+    description: "`true` writes nothing: the outputs say what would be done. The default is `false`."
+    required: false
   token:
     description: "A token that may write the milestones of the repository."
     required: true
@@ -23,6 +29,8 @@ outputs:
     description: "true if the milestone was created, false if the repository had it already (open or closed)."
   changed:
     description: "true if the due date of a milestone that existed was changed to due-date."
+  closed:
+    description: "true if the milestone was closed by this run (or would be, in a dry run), false if it was closed already or close is not set."
   milestone-url:
     description: "The URL of the milestone on GitHub."
 

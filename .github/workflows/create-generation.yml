@@ -1,0 +1,175 @@
+name: create-generation
+
+# A new generation of a project (7.2.x), made by hand in December and in June, once the
+# releases are done. It makes the branches of the generation from the branches that are the
+# next one, moves main on to the next version, and makes the milestones of it.
+#
+#   1. Plan (read-only). From version= of gradle.properties on main of the OSS repository,
+#      <major>.<minor>.<patch>[-SNAPSHOT] (7.2.0-SNAPSHOT): the generation is <major>.<minor>.x
+#      (7.2.x), and main moves to the next minor (7.3.0-SNAPSHOT), or to the input next-version. The
+#      milestones are the next version with -M1 (frozen) and -M2 (active): 7.3.0-M1 and 7.3.0-M2.
+#      Everything that stops it is listed at once: a branch of the generation that exists already
+#      (7.2.x in OSS or in the commercial repository, embargoed/frozen/7.2.x, embargoed/active/7.2.x),
+#      a version that is not one, a What's New that is not a file of main with a title that ends with
+#      a version. Nothing is changed.
+#   2. Apply, locally. The branches of the generation start where the branches that they are made
+#      from are: 7.2.x at OSS main, and embargoed/frozen/7.2.x and embargoed/active/7.2.x at
+#      embargoed/frozen/main and embargoed/active/main. Then OSS main gets the version commit
+#      (7.3.0-SNAPSHOT) and, if the input whats-new-file is given, a commit that makes What's New an empty
+#      section of the next version. embargoed/frozen/main merges OSS main, and embargoed/active/main
+#      merges it (a fast forward if it can be one). The main branch of the commercial repository has
+#      nothing to do with the one of OSS, and is left alone.
+#   3. Check: no commit that only the commercial repository has goes to OSS, and both pushes would
+#      be accepted (git push --dry-run). A dry run does the same for everything that it can, and says
+#      all that is wrong at once, then fails at the end.
+#   4. Push: OSS, then the commercial repository, each in one atomic push, without force.
+#   5. Milestones, last, so that a failed push leaves them as they were: 7.3.0-M1 in OSS and in the
+#      commercial repository, and 7.3.0-M2 in the commercial one, are made if they are not there
+#      (title only). All the issues of the milestone of the old version (7.2.0) of the commercial
+#      repository are copied to 7.3.0-M1 there (nothing is copied if it has no 7.2.0), and 7.3.0-M1 is
+#      closed. A dry run does the same with dry-run, and writes nothing.
+#
+# This is a reusable workflow: the commercial repository of a project calls it from a workflow that is
+# run by hand (workflow_dispatch), see docs/create-generation.md for the caller (on its default
+# branch only), and the secret. The OSS repository is the commercial one without -commercial. The
+# actions are the ones of this repository, each in a directory of its own with a README. Nothing in
+# this workflow is a script: what it does is in the actions.
+
+on:
+  workflow_call:
+    inputs:
+      next-version:
+        description: "The version that main moves to, <major>.<minor>.0-SNAPSHOT, for example 8.0.0-SNAPSHOT. Empty: the next minor of the version of main (7.3.0-SNAPSHOT for 7.2.0-SNAPSHOT)"
+        type: string
+        required: false
+        default: ""
+      whats-new-file:
+        description: "The path of What's New in the repository, for example docs/modules/ROOT/pages/whats-new.adoc. Empty: What's New is left alone"
+        type: string
+        required: false
+        default: ""
+      dry-run:
+        description: "Only plan, apply and check in a clone of the runner, and say what would be done: nothing is pushed or written"
+        type: boolean
+        required: false
+        default: true
+      runs-on:
+        description: "The runner of the job: a label, such as ubuntu22-2-8 for the runners of the organization. A caller that passes an empty value, as a variable that is not set is, gets the default"
+        type: string
+        required: false
+        default: ubuntu-latest
+    secrets:
+      RELEASE_AUTOMATION_TOKEN:
+        description: "The token that checks out and pushes the commercial repository, fetches and pushes the OSS repository (Contents: Read and write on both, allowed to push their protected branches), and writes the milestones and the issues of the commercial repository, and the milestones of the OSS one (Issues: Read and write)"
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: create-generation-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  create-generation:
+    name: Create a generation
+    runs-on: ${{ inputs.runs-on || 'ubuntu-latest' }}
+    steps:
+      # All the branches of the commercial repository: the embargoed ones are merged and copied.
+      - name: Check out the commercial repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.RELEASE_AUTOMATION_TOKEN }}
+      - name: Set the git identity
+        uses: $/git-identity
+      - name: Name the repositories
+        id: repositories
+        uses: $/name-repositories
+      - name: Plan the generation
+        id: plan
+        uses: $/plan-generation
+        with:
+          oss-repository: ${{ steps.repositories.outputs.oss-repository }}
+          next-version: ${{ inputs.next-version }}
+          whats-new-file: ${{ inputs.whats-new-file }}
+          dry-run: ${{ inputs.dry-run }}
+          token: ${{ secrets.RELEASE_AUTOMATION_TOKEN }}
+      - name: Make the branches, the version and What's New, and the merges, locally
+        id: apply
+        uses: $/apply-generation
+        with:
+          dry-run: ${{ inputs.dry-run }}
+      # Nothing from the commercial repository may reach OSS, and the pushes must be accepted: this is
+      # found out before anything is pushed or written.
+      - name: Check that no commercial code goes to OSS, and that the pushes would be accepted
+        id: check
+        uses: $/push-generation
+        with:
+          mode: check
+          dry-run: ${{ inputs.dry-run }}
+      - name: Push OSS, and then the commercial repository
+        if: ${{ !inputs.dry-run }}
+        uses: $/push-generation
+        with:
+          mode: push
+      # Last, so that a push that failed leaves the milestones as they were, and the workflow can run
+      # again. A milestone that exists is used as it is. A dry run writes nothing.
+      - name: Make the milestone of the frozen branch in OSS
+        id: milestone-oss-frozen
+        if: ${{ steps.plan.outputs.generation != '' }}
+        uses: $/ensure-milestone
+        with:
+          repository: ${{ steps.repositories.outputs.oss-repository }}
+          milestone: ${{ steps.plan.outputs.frozen-milestone }}
+          dry-run: ${{ inputs.dry-run }}
+          token: ${{ secrets.RELEASE_AUTOMATION_TOKEN }}
+      - name: Make the milestone of the frozen branch in the commercial repository
+        id: milestone-commercial-frozen
+        if: ${{ steps.plan.outputs.generation != '' }}
+        uses: $/ensure-milestone
+        with:
+          repository: ${{ steps.repositories.outputs.commercial-repository }}
+          milestone: ${{ steps.plan.outputs.frozen-milestone }}
+          dry-run: ${{ inputs.dry-run }}
+          token: ${{ secrets.RELEASE_AUTOMATION_TOKEN }}
+      - name: Make the milestone of the active branch in the commercial repository
+        id: milestone-commercial-active
+        if: ${{ steps.plan.outputs.generation != '' }}
+        uses: $/ensure-milestone
+        with:
+          repository: ${{ steps.repositories.outputs.commercial-repository }}
+          milestone: ${{ steps.plan.outputs.active-milestone }}
+          dry-run: ${{ inputs.dry-run }}
+          token: ${{ secrets.RELEASE_AUTOMATION_TOKEN }}
+      # Every issue of the milestone of the old version, 7.2.0, goes to the milestone of the frozen
+      # branch, 7.3.0-M1, of the same repository. There is nothing to copy without the old milestone.
+      - name: Copy the issues of the old version to the milestone of the frozen branch
+        id: copy
+        if: ${{ steps.plan.outputs.generation != '' && steps.plan.outputs.copy-source == 'true' }}
+        uses: $/copy-milestone-issues
+        with:
+          source-repository: ${{ steps.repositories.outputs.commercial-repository }}
+          destination-repository: ${{ steps.repositories.outputs.commercial-repository }}
+          milestone: ${{ steps.plan.outputs.old-version }}
+          destination-milestone: ${{ steps.plan.outputs.frozen-milestone }}
+          dry-run: ${{ inputs.dry-run }}
+          token: ${{ secrets.RELEASE_AUTOMATION_TOKEN }}
+      - name: Close the milestone of the frozen branch in the commercial repository
+        id: close-commercial-frozen
+        if: ${{ steps.plan.outputs.generation != '' }}
+        uses: $/ensure-milestone
+        with:
+          repository: ${{ steps.repositories.outputs.commercial-repository }}
+          milestone: ${{ steps.plan.outputs.frozen-milestone }}
+          close: "true"
+          dry-run: ${{ inputs.dry-run }}
+          token: ${{ secrets.RELEASE_AUTOMATION_TOKEN }}
+      # It fails the job if there are problems that the steps before it did not fail for (a dry run).
+      - name: Summarize the generation
+        if: ${{ always() }}
+        uses: $/generation-summary
+        with:
+          dry-run: ${{ inputs.dry-run }}
+          job-status: ${{ job.status }}
+          steps: ${{ toJSON(steps) }}
