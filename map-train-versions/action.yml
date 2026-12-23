@@ -32,8 +32,16 @@ inputs:
   hotfix-suffix:
     description: "Added to the version chosen, if it is a hotfix, for example -SNAPSHOT"
     required: false
-  snapshot-suffix-overrides:
-    description: "The suffix of a project, or of a version of it, whatever suffix and hotfix-suffix say. One rule per line: <project>=<suffix>, or <project>@<version>=<suffix> for a version of the project in the release train (7.0.10.1) or its generation (7.0.x). The suffix is -SNAPSHOT or -INTERNAL-SNAPSHOT. The most specific rule wins"
+  snapshot-repository-url:
+    description: "The Maven repository to ask whether a version has an -INTERNAL-SNAPSHOT, when suffix is -INTERNAL-SNAPSHOT: a version that has none gets -SNAPSHOT. Empty: no lookup, and every version gets suffix"
+    required: false
+    default: ""
+  snapshot-repository-username:
+    description: "The username of that repository, if it needs one"
+    required: false
+    default: ""
+  snapshot-repository-password:
+    description: "The password of that repository, if it needs one"
     required: false
     default: ""
 

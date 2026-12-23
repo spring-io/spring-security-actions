@@ -82,15 +82,16 @@ on:
         type: string
         required: false
         default: spring-io/release-train
-      snapshot-suffix-overrides:
-        description: "Which snapshots of the dependencies are -SNAPSHOT or -INTERNAL-SNAPSHOT instead of what the kind of the release gives (-INTERNAL-SNAPSHOT, -SNAPSHOT for a hotfix and a long-term support version). One rule per line: <project>=<suffix> or <project>@<version>=<suffix>, the version being one of the project in the release train (7.0.10.1) or its generation (7.0.x). Empty for none"
-        type: string
-        required: false
-        default: ""
     secrets:
       RELEASE_AUTOMATION_TOKEN:
         description: "The token that checks out and pushes the commercial repository (so that the push runs the workflows of the new branches), reads the release train, reads the milestone of a hotfix and creates the issues of its dependency updates in the commercial repository, and creates the issues of the other releases in the OSS repository"
         required: true
+      SNAPSHOT_REPOSITORY_USERNAME:
+        description: "The username of the commercial snapshot repository (usw1), which says which dependencies have an -INTERNAL-SNAPSHOT"
+        required: false
+      SNAPSHOT_REPOSITORY_PASSWORD:
+        description: "The password of the commercial snapshot repository (usw1)"
+        required: false
 
 permissions:
   contents: read
@@ -335,6 +336,8 @@ jobs:
       # that has an issue: it is thrown away, or replaced. The snapshot of a hotfix or of a
       # long-term support version is a plain -SNAPSHOT, and only OSS has an internal one: it
       # publishes a regular snapshot without the fixes for vulnerabilities that the commercial one has.
+      # A dependency of a frozen or an active branch is an internal snapshot only if the commercial
+      # snapshot repository has it: OSS does not publish one for every version.
       - name: Start the snapshot branch
         uses: $/start-branch
         with:
@@ -360,6 +363,14 @@ jobs:
         with:
           version: ${{ env.SNAPSHOT_VERSION }}
           message: Set the version to ${{ env.SNAPSHOT_VERSION }}
+      # The -INTERNAL-SNAPSHOT of a dependency is only in the commercial repository (usw1), whose
+      # address is the one that the snapshots of this repository are deployed to.
+      - name: Find the snapshot repository
+        id: snapshot-repository
+        if: steps.train.outputs.found == 'true' && env.KIND != 'lts'
+        uses: spring-io/spring-release-actions/compute-artifact-repository@967a8de4659c4273a82bcb098d73c2330c015254 # 0.0.9
+        with:
+          version: ${{ env.SNAPSHOT_VERSION }}
       - name: Work out the snapshots of the dependencies
         id: snapshot-versions
         if: steps.train.outputs.found == 'true'
@@ -370,7 +381,9 @@ jobs:
           prefer-hotfix: ${{ env.HOTFIX }}
           suffix: ${{ env.KIND == 'lts' && '-SNAPSHOT' || '-INTERNAL-SNAPSHOT' }}
           hotfix-suffix: -SNAPSHOT
-          snapshot-suffix-overrides: ${{ inputs.snapshot-suffix-overrides }}
+          snapshot-repository-url: ${{ steps.snapshot-repository.outputs.uri && format('{0}/{1}', steps.snapshot-repository.outputs.uri, steps.snapshot-repository.outputs.name) || '' }}
+          snapshot-repository-username: ${{ secrets.SNAPSHOT_REPOSITORY_USERNAME }}
+          snapshot-repository-password: ${{ secrets.SNAPSHOT_REPOSITORY_PASSWORD }}
       - name: Update the dependencies of the snapshot
         if: steps.train.outputs.found == 'true'
         uses: $/update-versions

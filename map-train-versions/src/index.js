@@ -1,9 +1,9 @@
 import fs from "node:fs";
 import * as core from "@actions/core";
 import { parseBoolean } from "./inputs.js";
-import { findOverride, parseOverrides } from "./overrides.js";
+import { versionExists } from "./maven.js";
 import { execute, isMain } from "./run.js";
-import { readVersions } from "./toml.js";
+import { readLibraries, readVersions } from "./toml.js";
 import {
   compareVersions,
   generationOf,
@@ -39,9 +39,11 @@ const generationOrNull = (version) => {
  * - a suffix is added: hotfixSuffix to a hotfix, suffix to the others (-INTERNAL-SNAPSHOT
  *   for example). A milestone or a release candidate is dropped first, a snapshot never
  *   carries one: the snapshot of 7.1.0-RC1 is 7.1.0-SNAPSHOT.
- * - the suffix of a project, or of a version of it, can be overridden (overrides, from
- *   parseOverrides): the rule for the version chosen, else for its generation, else for the
- *   project, whether it is a hotfix or not.
+ * - if the suffix is -INTERNAL-SNAPSHOT and a snapshot repository is given, the repository is
+ *   asked whether it has that version of the library (the first library of the catalog that
+ *   takes its version from this one gives the group and the artifact). It has: the internal
+ *   snapshot. It has not (404): -SNAPSHOT. It cannot say: the run fails. A catalog that has
+ *   either snapshot already is left alone, without asking.
  * - if the catalog has that version already (with the suffix), it is updated already, and
  *   left alone, and so it is if it has the version of the train itself and a suffix is
  *   asked for. If the catalog has a newer version than the train, it fails.
@@ -49,7 +51,7 @@ const generationOrNull = (version) => {
  * It returns the versions to change as an object from the name to the new version, and the
  * lines to log, what it did for every version of the train.
  */
-export function mapVersions({
+export async function mapVersions({
   releaseVersions,
   train,
   versions,
@@ -57,7 +59,8 @@ export function mapVersions({
   requireJoined = true,
   suffix = "",
   hotfixSuffix = "",
-  overrides = [],
+  libraries = new Map(),
+  snapshotRepository,
 }) {
   if (requireJoined && !train) {
     throw new Error(
@@ -66,6 +69,7 @@ export function mapVersions({
   }
   const changes = {};
   const log = [];
+  const cache = new Map();
   for (const [name, current] of versions) {
     if (!Object.hasOwn(releaseVersions, name)) {
       continue; // not a project of the train
@@ -106,9 +110,37 @@ export function mapVersions({
         `${name} is ${current}, which is newer than the ${chosen} of the train`,
       );
     }
-    const override = findOverride(overrides, name, chosen, `${generation}.x`);
-    const added = override ? override.suffix : hotfix ? hotfixSuffix : suffix;
-    const version = added ? withoutQualifier(chosen) + added : chosen;
+    const added = hotfix ? hotfixSuffix : suffix;
+    let version = added ? withoutQualifier(chosen) + added : chosen;
+    let reason = "";
+    if (
+      added === "-INTERNAL-SNAPSHOT" &&
+      snapshotRepository?.url &&
+      order !== 0
+    ) {
+      const plain = `${withoutQualifier(chosen)}-SNAPSHOT`;
+      if (current !== version && current !== plain) {
+        const coordinates = libraries.get(name);
+        if (!coordinates) {
+          throw new Error(
+            `${name} ${current}: no library of the version catalog takes its version from ${name} (version.ref = "${name}"), so there is no group and artifact to look for ${version} with`,
+          );
+        }
+        if (
+          !(await versionExists(
+            snapshotRepository,
+            coordinates,
+            version,
+            cache,
+          ))
+        ) {
+          reason = ` (${version} is not in the repository, ${coordinates.group}:${coordinates.artifact})`;
+          version = plain;
+        }
+      } else if (current === plain) {
+        version = plain;
+      }
+    }
     if (version === current) {
       log.push(`${name} ${current}: already ${version}, left alone`);
       continue;
@@ -122,9 +154,7 @@ export function mapVersions({
       continue;
     }
     changes[name] = version;
-    log.push(
-      `${name} ${current}: to ${version}${override ? ` (override ${override.rule})` : ""}`,
-    );
+    log.push(`${name} ${current}: to ${version}${reason}`);
   }
   return { changes, log };
 }
@@ -166,10 +196,24 @@ export async function main() {
   if (!fs.existsSync(tomlPath)) {
     throw new Error(`The version catalog does not exist: ${tomlPath}`);
   }
-  const { changes, log } = mapVersions({
+  const catalog = fs.readFileSync(tomlPath, "utf8");
+  const repositoryUrl = core.getInput("snapshot-repository-url").trim();
+  const password = core.getInput("snapshot-repository-password");
+  if (password) {
+    core.setSecret(password);
+  }
+  const { changes, log } = await mapVersions({
     releaseVersions,
     train,
-    versions: readVersions(fs.readFileSync(tomlPath, "utf8")),
+    versions: readVersions(catalog),
+    libraries: readLibraries(catalog),
+    snapshotRepository: repositoryUrl
+      ? {
+          url: repositoryUrl,
+          username: core.getInput("snapshot-repository-username"),
+          password,
+        }
+      : undefined,
     preferHotfix: parseBoolean(
       "prefer-hotfix",
       core.getInput("prefer-hotfix"),
@@ -182,10 +226,6 @@ export async function main() {
     ),
     suffix: core.getInput("suffix"),
     hotfixSuffix: core.getInput("hotfix-suffix"),
-    overrides: parseOverrides(
-      core.getInput("snapshot-suffix-overrides"),
-      releaseVersions,
-    ),
   });
   log.forEach((line) => core.info(line));
   core.info(`${Object.keys(changes).length} versions to change`);
