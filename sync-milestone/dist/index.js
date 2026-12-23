@@ -45202,17 +45202,25 @@ const noAvailability = (train) =>
 const joinClosed = (train, joinDate) =>
   `ERROR: The join date of the Release Train ${train} (${joinDate}) has passed`;
 
-const supportEnded = ({ kind, generation, end, due }) =>
-  `ERROR: ${kind === "oss" ? "OSS" : "Commercial"} support of ${generation} ended on ${end}, before the due date ${due}. Add 'Support Override: <reason>' to join anyway`;
+const labelOf = (kind) => (kind === "oss" ? "OSS" : "Commercial");
 
-const nextSupportEnded = ({ generation, end, next, due, hotfix }) =>
-  `ERROR: OSS support of ${generation} ended on ${end}, before ${next} (${due}), the next release that ${hotfix} implies. Add 'Support Override: <reason>' to join anyway`;
+const eolBefore = ({ kind, generation, eol, due }) =>
+  `ERROR: ${labelOf(kind)} EOL of ${generation} is ${eol}, and its EOD comes with it, before the due date ${due}. Add 'Support Override: <reason>' to join anyway`;
+
+const eodClosed = ({ kind, generation, repository }) =>
+  `ERROR: ${labelOf(kind)} EOD of ${generation}: the milestone ${generation} of ${repository} is closed. Add 'Support Override: <reason>' to join anyway`;
+
+const nextEolBefore = ({ generation, eol, next, due, hotfix }) =>
+  `ERROR: OSS EOL of ${generation} is ${eol}, and its EOD comes with it, before ${next} (${due}), the next release that ${hotfix} implies. Add 'Support Override: <reason>' to join anyway`;
+
+const nextEodClosed = ({ generation, repository, next, due, hotfix }) =>
+  `ERROR: OSS EOD of ${generation}: the milestone ${generation} of ${repository} is closed, before ${next} (${due}), the next release that ${hotfix} implies. Add 'Support Override: <reason>' to join anyway`;
 
 const releaseBlocked = ({ release, hotfix, train }) =>
   `ERROR: ${release} cannot join Release Train ${train} (its milestone says why), so its hotfix ${hotfix} cannot join it either`;
 
-const supportUnknown = ({ project, generation }) =>
-  `ERROR: ${project} has no generation ${generation} in the Spring projects API, so its support dates cannot be checked. Add 'Support Override: <reason>' to join anyway`;
+const eolUnknown = ({ kind, repository, generation }) =>
+  `ERROR: ${repository} has no milestone ${generation}, so the ${labelOf(kind)} EOL and EOD of the generation cannot be checked. Add 'Support Override: <reason>' to join anyway`;
 
 const notAligned = ({ ossTitle, due, hotfix, train, availability }) =>
   `ERROR: OSS ${ossTitle} is ${due ? `due ${due}` : "not due on any date"}, but hotfix ${hotfix} joined Release Train ${train}, which is commercially available on ${availability}. Set the due date of OSS ${ossTitle} to ${availability}, or add 'Alignment Override: <reason>' to this milestone to allow it`;
@@ -45802,8 +45810,6 @@ async function rebuildReleases(
 }
 
 ;// CONCATENATED MODULE: ./src/support.js
-const support_DEFAULT_API_URL = "https://api.spring.io";
-
 /** The generation of a version: 7.0.9, 7.0.9.1 and 7.1.0-RC1 are of 7.0.x, 7.1.x. */
 function generationOf(version) {
   const match = /^(\d+)\.(\d+)\./.exec((version ?? "").trim());
@@ -45815,63 +45821,46 @@ function generationOf(version) {
   return `${match[1]}.${match[2]}.x`;
 }
 
-/**
- * The generations of a project from the Spring projects API
- * (GET <api>/projects/<project>/generations): each has name, ossSupportEndDate and
- * commercialSupportEndDate as YYYY-MM-DD or null.
- */
-async function readGenerations(
-  { apiUrl = support_DEFAULT_API_URL, project },
-  { fetch },
-) {
-  const url = `${apiUrl.replace(/\/$/, "")}/projects/${encodeURIComponent(project)}/generations`;
-  let response;
-  try {
-    response = await fetch(url, {
-      headers: {
-        Accept: "application/hal+json, application/json;q=0.9, */*;q=0.8",
-      },
-    });
-  } catch (error) {
-    throw new Error(`Reading ${url} failed: ${error.message}`);
-  }
-  if (!response.ok) {
-    throw new Error(
-      `Reading ${url} failed with ${response.status} ${response.statusText ?? ""}`.trim(),
-    );
-  }
-  const generations = (await response.json())?._embedded?.generations;
-  if (!Array.isArray(generations)) {
-    throw new Error(`${url} has no generations`);
-  }
-  return generations;
-}
+const dueOf = (milestone) => milestone?.due_on?.slice(0, 10) ?? "";
 
 /**
- * Checks that a due date (YYYY-MM-DD) is inside the support of the generation of a version:
- * not after its OSS support end date (`kind` "oss") or its commercial one ("commercial"). The
- * end date is the last day of support, and a generation with no end date has none. It returns
- * { ok: true }, or { ok: false, reason: "unknown" | "ended", generation, end }.
+ * Checks that the EOD (end of development) of the generation of a version has not come by a due date
+ * (YYYY-MM-DD), as the milestone of the generation (7.0.x) says: `milestones` has the ones of the OSS
+ * repository and of the commercial one. The EOD decides the branches of a generation, so a release is
+ * for a generation that is still developed.
+ *
+ * The EOD is the milestone being closed. Its due date is its EOL (end of life, the last day of support:
+ * none, no EOL), and the EOL implies the EOD, as the milestone is closed the day after it. So the EOD has
+ * come by the date if the milestone is closed, or if its EOL is before the date.
+ *
+ *   - `oss`: the milestone of the generation in the OSS repository (OSS EOD and EOL).
+ *   - `commercial`: the same in the commercial repository. A generation that has none there, and an open
+ *     milestone in the OSS repository, is OSS: its OSS EOL comes before the commercial one, so the OSS EOD
+ *     is the one that bounds it, and there is no commercial EOD to check.
+ *
+ * It returns { ok: true, generation, eol }, or { ok: false, reason: "unknown" | "eod" | "eol", generation,
+ * eol }: unknown is no milestone for the generation to say, eod is a closed milestone, and eol is an EOL
+ * before the date.
  */
-async function checkSupport(
-  { apiUrl, project, version, date, kind },
-  { fetch, cache = new Map() },
-) {
+function checkEod({ version, date, kind }, { milestones }) {
   const generation = generationOf(version);
-  if (!cache.has(project)) {
-    cache.set(project, readGenerations({ apiUrl, project }, { fetch }));
-  }
-  const found = (await cache.get(project)).find((g) => g.name === generation);
+  const named = (list) => list.find((m) => m.title === generation);
+  const oss = named(milestones.oss);
+  const commercial = named(milestones.commercial);
+  const viaOss = kind !== "oss" && !commercial && oss?.state === "open";
+  const found =
+    kind === "oss" ? oss : (commercial ?? (viaOss ? oss : undefined));
   if (!found) {
     return { ok: false, reason: "unknown", generation };
   }
-  const end =
-    (kind === "oss"
-      ? found.ossSupportEndDate
-      : found.commercialSupportEndDate) ?? "";
-  return end && end < date
-    ? { ok: false, reason: "ended", generation, end }
-    : { ok: true, generation, end };
+  const eol = viaOss ? "" : dueOf(found);
+  if (found.state !== "open") {
+    return { ok: false, reason: "eod", generation, eol };
+  }
+  if (eol && eol < date) {
+    return { ok: false, reason: "eol", generation, eol };
+  }
+  return { ok: true, generation, eol };
 }
 
 ;// CONCATENATED MODULE: ./src/sync.js
@@ -45977,8 +45966,7 @@ async function syncMilestone(
   {
     octokit,
     log = () => {},
-    fetch,
-    supportApiUrl,
+    support = false,
     today = () => new Date().toISOString().slice(0, 10),
     ...timing
   },
@@ -46194,28 +46182,29 @@ async function syncMilestone(
   // ERROR lines that this run wrote: the run fails with them at the end, so that we are notified
   const fail = (repo, title, text) =>
     errors.push({ repository: repo, title, text });
-  const generations = new Map();
   const addError = (line, drop) => (list) => [
     ...list.filter((e) => !drop?.test(e) && e !== line),
     line,
   ];
 
-  // The support timeline: the due date is not after the support end date of its generation, or
-  // the milestone has a `Support Override: <reason>` line (the reason is said in the run).
-  // It is not checked without a way to read the API.
+  // The EOD of the generation has not come by the due date (see checkEod): its milestone (7.0.x) in the OSS or
+  // the commercial repository is open, and its EOL, which is its due date, is not before the date. Or the
+  // milestone has a `Support Override: <reason>` line (the reason is said in the run).
+  // It is only checked when the run asks (`support`).
+  const supportOfGeneration = async (args) =>
+    checkEod(args, {
+      milestones: { oss: await list(oss), commercial: await list(host) },
+    });
   const supportErrors = async ({ kind, version, date, descriptions }) => {
-    if (!fetch || !date) {
+    if (!support || !date) {
       return [];
     }
-    const result = await checkSupport(
-      { apiUrl: supportApiUrl, project, version, date, kind },
-      { fetch, cache: generations },
-    );
+    const result = await supportOfGeneration({ version, date, kind });
     if (result.ok) {
       return [];
     }
-    // a milestone or a release candidate of a generation that the API does not list yet (7.3.0-M1) has
-    // no support dates to be checked against
+    // a milestone or a release candidate of a generation that has no milestone yet (7.3.0-M1) has
+    // no EOL or EOD to be checked against
     if (result.reason === "unknown" && PRERELEASE.test(version)) {
       return [];
     }
@@ -46224,19 +46213,18 @@ async function syncMilestone(
       .find(Boolean);
     if (reason) {
       note(
-        `${version}: due ${date} is outside the support of ${result.generation}, allowed by Support Override: ${reason}`,
+        `${version}: due ${date} is after the ${result.reason === "eod" ? "EOD" : "EOL"} of ${result.generation}, allowed by Support Override: ${reason}`,
       );
       return [];
     }
+    const repository = kind === "oss" ? oss : host;
+    const label = { kind, repository, generation: result.generation };
     return [
       result.reason === "unknown"
-        ? supportUnknown({ project, generation: result.generation })
-        : supportEnded({
-            kind,
-            generation: result.generation,
-            end: result.end,
-            due: date,
-          }),
+        ? eolUnknown(label)
+        : result.reason === "eod"
+          ? eodClosed(label)
+          : eolBefore({ ...label, eol: result.eol, due: date }),
     ];
   };
 
@@ -46248,7 +46236,7 @@ async function syncMilestone(
   };
 
   // A hotfix (7.0.9.1) implies the next release of OSS (7.0.10), due on the commercial general availability
-  // of the train: that release must still be inside OSS support, or the fixes of the hotfix would have no
+  // of the train: that release must be before the OSS EOD, or the fixes of the hotfix would have no
   // release to ship in. `Support Override: <reason>` allows it.
   const nextReleaseErrors = async ({
     ossTitle,
@@ -46256,16 +46244,17 @@ async function syncMilestone(
     date,
     descriptions,
   }) => {
-    if (!fetch || !date) {
+    if (!support || !date) {
       return [];
     }
     const next = nextPatch(ossTitle);
-    const result = await checkSupport(
-      { apiUrl: supportApiUrl, project, version: next, date, kind: "oss" },
-      { fetch, cache: generations },
-    );
+    const result = await supportOfGeneration({
+      version: next,
+      date,
+      kind: "oss",
+    });
     if (result.ok || result.reason === "unknown") {
-      // a generation that the API does not know is said by the check of the hotfix itself
+      // a generation with no milestone is said by the check of the hotfix itself
       return [];
     }
     const reason = descriptions
@@ -46273,18 +46262,20 @@ async function syncMilestone(
       .find(Boolean);
     if (reason) {
       note(
-        `${hotTitle}: ${next} (${date}) is outside the OSS support of ${result.generation}, allowed by Support Override: ${reason}`,
+        `${hotTitle}: ${next} (${date}) is after the OSS ${result.reason === "eod" ? "EOD" : "EOL"} of ${result.generation}, allowed by Support Override: ${reason}`,
       );
       return [];
     }
+    const args = {
+      generation: result.generation,
+      next,
+      due: date,
+      hotfix: hotTitle,
+    };
     return [
-      nextSupportEnded({
-        generation: result.generation,
-        end: result.end,
-        next,
-        due: date,
-        hotfix: hotTitle,
-      }),
+      result.reason === "eod"
+        ? nextEodClosed({ ...args, repository: oss })
+        : nextEolBefore({ ...args, eol: result.eol }),
     ];
   };
 
@@ -47118,11 +47109,8 @@ function failOnErrors(errors, { dryRun = false } = {}) {
   );
 }
 
-/** The dependencies of a run that check the support timeline: the API, and the clock. */
-const supportOf = () => ({
-  fetch: globalThis.fetch,
-  supportApiUrl: getInput("support-api-url") || undefined,
-});
+/** The dependencies of a run: the support timeline is checked, from the milestones of the generations. */
+const supportOf = () => ({ support: true });
 
 const plural = (n, word) =>
   `${n} ${n === 1 ? word : word.replace(/ch$/, "che") + "s"}`;

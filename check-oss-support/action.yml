@@ -1,40 +1,45 @@
 name: "check-oss-support"
-description: "Fails if the OSS support of the generation of a version ends before a date, from the Spring projects API"
+description: "Fails if the generation of a version has reached its EOL (end of life) or its EOD (end of development) before a date, as the milestone of the generation (7.0.x) says"
 
 inputs:
-  project:
-    description: "The slug of the project in the Spring projects API, for example `spring-security`."
+  oss-repository:
+    description: "The OSS repository (owner/repo, for example spring-projects/spring-security): the milestone of the generation in it says its OSS EOL (the due date) and its OSS EOD (closed)."
     required: true
+  commercial-repository:
+    description: "The commercial repository (owner/repo-commercial): the milestone of the generation in it says its commercial EOL (the due date) and its commercial EOD (closed). Needed for `kind` commercial."
+    required: false
+  token:
+    description: "A token that reads the milestones of the repositories."
+    required: true
+  project:
+    description: "The name of the project, for the messages."
+    required: false
   version:
     description: "The version, for example `7.0.9` or `7.0.9.1`: its generation is `7.0.x`."
     required: true
   date:
-    description: "The disclosure date, YYYY-MM-DD: the date that the release is made public. OSS support must not end before it."
+    description: "The disclosure date, YYYY-MM-DD: the date that the release is made public. The EOL and the EOD of the generation must not come before it."
     required: true
   branch:
     description: "The embargoed branch, for the message."
     required: false
   kind:
-    description: "Which support end date the date is checked against: `oss` (the default, the end of OSS support) or `commercial` (the end of commercial support, for a hotfix or a long-term support version)."
+    description: "Which EOL and EOD the date is checked against: `oss` (the default, the milestone in the OSS repository) or `commercial` (the milestone in the commercial repository, for a hotfix or a long-term support version)."
     required: false
     default: "oss"
   implied-release:
-    description: "`true` for a hotfix, with kind `oss`: the date is checked as the date of the release that the hotfix implies (7.0.9.1 implies 7.0.10), which must still be inside OSS support."
+    description: "`true` for a hotfix, with kind `oss`: the date is checked as the date of the release that the hotfix implies (7.0.9.1 implies 7.0.10), which must still be before the OSS EOL and the OSS EOD."
     required: false
     default: "false"
   override:
-    description: "The reason of a `Support Override: <reason>` line of the milestone. If it is given, a date outside the support only warns, and the reason is in the log."
+    description: "The reason of a `Support Override: <reason>` line of the milestone. If it is given, a date after the EOL or the EOD only warns, and the reason is in the log."
     required: false
-  api-url:
-    description: "The Spring projects API."
-    required: false
-    default: "https://api.spring.io"
 
 outputs:
   generation:
     description: "The generation of the version, for example 7.0.x."
-  oss-support-end:
-    description: "The last day of OSS support of the generation, YYYY-MM-DD. Empty if it has no end."
+  eol:
+    description: "The EOL (end of life, the last day of support) of the generation that was checked: the due date of its milestone, YYYY-MM-DD. Empty if it has none."
 
 runs:
   using: "node24"

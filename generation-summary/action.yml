@@ -1,0 +1,27 @@
+name: "generation-summary"
+description: "Writes the summary of the creation of a generation: the versions, the branches, the merges, the push and the milestones, and the problems. It fails if there are problems"
+
+inputs:
+  dry-run:
+    description: "`true` for a dry run: the summary says so, and what would be done."
+    required: false
+    default: "false"
+  job-status:
+    description: "The status of the job (`failure` says FAILED in the title)."
+    required: false
+  steps:
+    description: "The steps of the job as JSON (`toJSON(steps)`), for the milestones: the steps `milestone-oss-frozen`, `milestone-commercial-frozen`, `milestone-commercial-active`, `copy` and `close-commercial-frozen`."
+    required: false
+  plan-file:
+    description: "The plan. create-generation/plan.json in RUNNER_TEMP by default."
+    required: false
+  apply-file:
+    description: "What was applied. create-generation/apply.json in RUNNER_TEMP by default."
+    required: false
+  push-file:
+    description: "What was checked and pushed. create-generation/push.json in RUNNER_TEMP by default."
+    required: false
+
+runs:
+  using: "node24"
+  main: "dist/index.js"

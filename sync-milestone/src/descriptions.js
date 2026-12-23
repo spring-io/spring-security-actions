@@ -35,17 +35,25 @@ export const noAvailability = (train) =>
 export const joinClosed = (train, joinDate) =>
   `ERROR: The join date of the Release Train ${train} (${joinDate}) has passed`;
 
-export const supportEnded = ({ kind, generation, end, due }) =>
-  `ERROR: ${kind === "oss" ? "OSS" : "Commercial"} support of ${generation} ended on ${end}, before the due date ${due}. Add 'Support Override: <reason>' to join anyway`;
+const labelOf = (kind) => (kind === "oss" ? "OSS" : "Commercial");
 
-export const nextSupportEnded = ({ generation, end, next, due, hotfix }) =>
-  `ERROR: OSS support of ${generation} ended on ${end}, before ${next} (${due}), the next release that ${hotfix} implies. Add 'Support Override: <reason>' to join anyway`;
+export const eolBefore = ({ kind, generation, eol, due }) =>
+  `ERROR: ${labelOf(kind)} EOL of ${generation} is ${eol}, and its EOD comes with it, before the due date ${due}. Add 'Support Override: <reason>' to join anyway`;
+
+export const eodClosed = ({ kind, generation, repository }) =>
+  `ERROR: ${labelOf(kind)} EOD of ${generation}: the milestone ${generation} of ${repository} is closed. Add 'Support Override: <reason>' to join anyway`;
+
+export const nextEolBefore = ({ generation, eol, next, due, hotfix }) =>
+  `ERROR: OSS EOL of ${generation} is ${eol}, and its EOD comes with it, before ${next} (${due}), the next release that ${hotfix} implies. Add 'Support Override: <reason>' to join anyway`;
+
+export const nextEodClosed = ({ generation, repository, next, due, hotfix }) =>
+  `ERROR: OSS EOD of ${generation}: the milestone ${generation} of ${repository} is closed, before ${next} (${due}), the next release that ${hotfix} implies. Add 'Support Override: <reason>' to join anyway`;
 
 export const releaseBlocked = ({ release, hotfix, train }) =>
   `ERROR: ${release} cannot join Release Train ${train} (its milestone says why), so its hotfix ${hotfix} cannot join it either`;
 
-export const supportUnknown = ({ project, generation }) =>
-  `ERROR: ${project} has no generation ${generation} in the Spring projects API, so its support dates cannot be checked. Add 'Support Override: <reason>' to join anyway`;
+export const eolUnknown = ({ kind, repository, generation }) =>
+  `ERROR: ${repository} has no milestone ${generation}, so the ${labelOf(kind)} EOL and EOD of the generation cannot be checked. Add 'Support Override: <reason>' to join anyway`;
 
 export const notAligned = ({ ossTitle, due, hotfix, train, availability }) =>
   `ERROR: OSS ${ossTitle} is ${due ? `due ${due}` : "not due on any date"}, but hotfix ${hotfix} joined Release Train ${train}, which is commercially available on ${availability}. Set the due date of OSS ${ossTitle} to ${availability}, or add 'Alignment Override: <reason>' to this milestone to allow it`;

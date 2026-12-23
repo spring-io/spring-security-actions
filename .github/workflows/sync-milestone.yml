@@ -130,6 +130,15 @@ jobs:
     steps:
       # With no milestone, which syncs all of them: first the milestones of the cycle, from the version of gradle.properties as
       # the branches are now, as the code freeze does after the bump (see docs/milestones.md).
+      # The milestones of the generations (7.2.x) say what is in development: their due date is the EOL (from the API),
+      # and the closed ones are the EOD, which the EOL implies: past due closes them (see docs/milestones.md).
+      - name: Sync the milestones of the generations
+        if: ${{ inputs.milestone == '' }}
+        uses: $/sync-generations
+        with:
+          repository: ${{ inputs.repository }}
+          dry-run: ${{ inputs.dry-run }}
+          token: ${{ secrets.RELEASE_AUTOMATION_TOKEN }}
       - name: Make and close the milestones of the cycle
         if: ${{ inputs.milestone == '' }}
         uses: $/ensure-milestones

@@ -82,11 +82,8 @@ export function failOnErrors(errors, { dryRun = false } = {}) {
   );
 }
 
-/** The dependencies of a run that check the support timeline: the API, and the clock. */
-const supportOf = () => ({
-  fetch: globalThis.fetch,
-  supportApiUrl: core.getInput("support-api-url") || undefined,
-});
+/** The dependencies of a run: the support timeline is checked, from the milestones of the generations. */
+const supportOf = () => ({ support: true });
 
 const plural = (n, word) =>
   `${n} ${n === 1 ? word : word.replace(/ch$/, "che") + "s"}`;

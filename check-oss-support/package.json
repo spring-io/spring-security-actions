@@ -2,7 +2,7 @@
   "name": "check-oss-support",
   "version": "0.0.1",
   "private": true,
-  "description": "Fails if the OSS support of a generation of a Spring project ends before a date, from the Spring projects API",
+  "description": "Fails if the support of a generation of a Spring project ends before a date, as the milestone of the generation says",
   "type": "module",
   "engines": {
     "node": ">=24"

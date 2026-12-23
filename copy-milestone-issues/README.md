@@ -1,6 +1,6 @@
 # copy-milestone-issues
 
-Copies the issues and the pull requests of a milestone of a repository, the source, to another repository, the destination, as issues, and comments on each original with the link to its copy. The two repositories have a milestone of the same title (the version, `7.0.1`), and the action never creates one.
+Copies the issues and the pull requests of a milestone of a repository, the source, to another repository, the destination, as issues, and comments on each original with the link to its copy. The two repositories have a milestone of the same title (the version, `7.0.1`), or the one that `destination-milestone` names, and the action never creates one.
 
 The copy has what the original has, and nothing is added to it: the title, the labels, the issue type, the assignees and the milestone, and it is closed if the original is. **The body is never copied**, as it can name the source, and neither are the comments, the reactions and the dates. **The copy says nothing of the source**: no header, no marker, no link and no author. Only the original links to the copy.
 
@@ -25,6 +25,7 @@ The order for an item is: the copy is created, the original gets its comment, an
 | `source-repository` | yes | `owner/repo` that has the milestone. Its issues and pull requests are copied, and get the comment. |
 | `destination-repository` | yes | `owner/repo` that the issues are copied to. It needs a milestone of the same title: the action fails if it has none. |
 | `milestone` | yes | The title of the milestone in both, `7.0.1`. |
+| `destination-milestone` | no | The title of the milestone in the destination, if it is not the one of the source: `7.3.0-M1` for `7.2.0`. Then the source and the destination can be one repository (the create-generation workflow copies the issues of `7.2.0` into `7.3.0-M1` of the commercial repository). It is for one milestone, and it has to exist, except in a dry run. |
 | `dry-run` | no | `true` writes nothing and says what would be copied. The default is `false`. |
 | `token` | yes | A token that can read and comment on the issues and the pull requests of the source, and write the issues and the labels of the destination. Pass it as a secret. |
 

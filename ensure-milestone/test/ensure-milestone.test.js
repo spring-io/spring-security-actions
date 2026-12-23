@@ -19,7 +19,10 @@ function fakeOctokit(milestones) {
         createMilestone: async (request) => {
           created.push(request);
           return {
-            data: { html_url: `https://github.com/${repository}/milestone/99` },
+            data: {
+              number: 99,
+              html_url: `https://github.com/${repository}/milestone/99`,
+            },
           };
         },
       },
@@ -33,6 +36,7 @@ describe("ensure-milestone", () => {
     expect(await run({ repository, milestone: "7.0.1" }, { octokit })).toEqual({
       created: true,
       changed: false,
+      closed: false,
       url: `https://github.com/${repository}/milestone/99`,
     });
     expect(octokit.created).toEqual([
@@ -84,6 +88,7 @@ describe("ensure-milestone", () => {
       ).toEqual({
         created: false,
         changed: false,
+        closed: false,
         url: "https://github.com/x/y/milestone/3",
       });
       expect(octokit.created).toEqual([]);
@@ -175,6 +180,93 @@ describe("ensure-milestone", () => {
           { octokit: fakeOctokit([]) },
         ),
       ).rejects.toThrow(/is not a date/);
+    });
+  });
+  describe("with close", () => {
+    it("closes an open milestone", async () => {
+      const octokit = fakeOctokit([
+        { title: "7.3.0-M1", state: "open", number: 5 },
+      ]);
+      const result = await run(
+        { repository, milestone: "7.3.0-M1", close: true },
+        { octokit },
+      );
+      expect(result).toMatchObject({ created: false, closed: true });
+      expect(octokit.updates).toEqual([
+        {
+          owner: "spring-projects",
+          repo: "spring-security-commercial",
+          milestone_number: 5,
+          state: "closed",
+        },
+      ]);
+    });
+
+    it("leaves a milestone that is closed already, as an open one is left that is not asked to be closed", async () => {
+      const octokit = fakeOctokit([
+        { title: "7.3.0-M1", state: "closed", number: 5 },
+      ]);
+      const result = await run(
+        { repository, milestone: "7.3.0-M1", close: true },
+        { octokit },
+      );
+      expect(result).toMatchObject({ created: false, closed: false });
+      expect(octokit.updates).toEqual([]);
+    });
+
+    it("creates a milestone that does not exist, and closes it", async () => {
+      const octokit = fakeOctokit([]);
+      const result = await run(
+        { repository, milestone: "7.3.0-M1", close: true },
+        { octokit },
+      );
+      expect(result).toMatchObject({ created: true, closed: true });
+      expect(octokit.created).toHaveLength(1);
+      expect(octokit.updates).toEqual([
+        {
+          owner: "spring-projects",
+          repo: "spring-security-commercial",
+          milestone_number: 99,
+          state: "closed",
+        },
+      ]);
+    });
+
+    it("does not close a milestone without close", async () => {
+      const octokit = fakeOctokit([
+        { title: "7.3.0-M1", state: "open", number: 5 },
+      ]);
+      const result = await run(
+        { repository, milestone: "7.3.0-M1" },
+        { octokit },
+      );
+      expect(result.closed).toBe(false);
+      expect(octokit.updates).toEqual([]);
+    });
+  });
+
+  describe("as a dry run", () => {
+    it("writes nothing, and says that a milestone that does not exist would be created and closed", async () => {
+      const octokit = fakeOctokit([]);
+      const result = await run(
+        { repository, milestone: "7.3.0-M1", close: true, dryRun: true },
+        { octokit },
+      );
+      expect(result).toMatchObject({ created: true, closed: true });
+      expect(octokit.created).toEqual([]);
+      expect(octokit.updates).toEqual([]);
+    });
+
+    it("writes nothing, and says that an open milestone would be closed", async () => {
+      const octokit = fakeOctokit([
+        { title: "7.3.0-M1", state: "open", number: 5 },
+      ]);
+      const result = await run(
+        { repository, milestone: "7.3.0-M1", close: true, dryRun: true },
+        { octokit },
+      );
+      expect(result).toMatchObject({ created: false, closed: true });
+      expect(octokit.updates).toEqual([]);
     });
   });
 });

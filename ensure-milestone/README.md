@@ -12,11 +12,13 @@ The release branches workflow uses it for a frozen branch: every OSS version (`7
 | `milestone` | yes | Its title, `7.0.1`. |
 | `due-date` | no | Its due date, `YYYY-MM-DD`: the due date of the OSS milestone. |
 | `description` | no | Its description, only if it is created. The workflow gives `OSS milestone: <the URL of the OSS milestone>`. |
+| `close` | no | `true` closes the milestone once it is there: one that is made is closed at once, and one that is closed already is left alone (it is the state that is wanted). The default is `false`. |
+| `dry-run` | no | `true` writes nothing, and the outputs and notices say what would be done. The default is `false`. |
 | `token` | yes | A token that can write the milestones of the repository. |
 
 ## Outputs
 
-`created`: `true` if the milestone was created, which is also said in a notice, **Milestone created**. `changed`: `true` if the due date of a milestone that existed was changed, said in the notice **Milestone due date**. `milestone-url`: its URL.
+`created`: `true` if the milestone was created, which is also said in a notice, **Milestone created**. `changed`: `true` if the due date of a milestone that existed was changed, said in the notice **Milestone due date**. `closed`: `true` if the run closed the milestone (or would, in a dry run), said in the notice **Milestone closed**. `milestone-url`: its URL (empty for a milestone that a dry run would create).
 
 ## Trying it
 

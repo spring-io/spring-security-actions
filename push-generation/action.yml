@@ -1,0 +1,39 @@
+name: "push-generation"
+description: "Checks that no commercial code goes to OSS, and pushes the branches of a new generation, atomically and without force, OSS first"
+
+inputs:
+  mode:
+    description: "`check`: the tripwire and a push that is only tried (`--dry-run`) to both remotes. `push`: the tripwire again, then OSS, then the commercial repository."
+    required: true
+  apply-file:
+    description: "What was done (the output `apply-file` of `apply-generation`). create-generation/apply.json in RUNNER_TEMP by default."
+    required: false
+  push-file:
+    description: "Where to write what was checked and pushed, as JSON. create-generation/push.json in RUNNER_TEMP by default."
+    required: false
+  dry-run:
+    description: "`true` does not fail for a problem of a check: it is in the file, and in the summary. The mode `push` fails for any problem, whatever this says."
+    required: false
+    default: "false"
+  commercial-remote:
+    description: "The remote of the commercial repository."
+    required: false
+    default: "origin"
+  oss-remote:
+    description: "The remote of the OSS repository."
+    required: false
+    default: "oss"
+  path:
+    description: "The directory of the clone."
+    required: false
+    default: "."
+
+outputs:
+  push-file:
+    description: "The file with what was checked and pushed, as JSON."
+  problems:
+    description: "true if the check found problems."
+
+runs:
+  using: "node24"
+  main: "dist/index.js"

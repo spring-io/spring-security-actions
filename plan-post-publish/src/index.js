@@ -1,10 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
 import * as core from "@actions/core";
-import { listGenerations, readGenerations } from "./generations.js";
+import { listGenerations } from "./generations.js";
 import {
   branchExists,
   findMilestone,
+  listMilestones,
   resolveRef,
   tagExists,
 } from "./github.js";
@@ -19,146 +20,34 @@ import {
 
 export const DEFAULT_PLAN_FILE = "post-publish/plan.json";
 
-/** The `version=` of the gradle.properties of a branch, or undefined if it has none. */
-async function branchVersion(octokit, repository, branch) {
-  let response;
-  try {
-    response = await call(
-      `Reading gradle.properties of ${branch} of ${repository}`,
-      octokit.rest.repos.getContent({
-        ...parseRepository(repository),
-        path: "gradle.properties",
-        ref: branch,
-      }),
-    );
-  } catch (error) {
-    if (/failed with 404 /.test(error.message)) {
-      return undefined;
-    }
-    throw error;
-  }
-  const text = Buffer.from(response.data.content ?? "", "base64").toString(
-    "utf8",
-  );
-  return /^version=(.*)$/m.exec(text)?.[1]?.trim();
-}
-
-/** "7.1" of 7.1.3-SNAPSHOT, 7.1.x and 7.1.0-RC1. */
-const majorMinor = (version) => /^(\d+\.\d+)[.-]/.exec(`${version}-`)?.[1];
-
 /**
- * The candidates for the branch of a tag, from `spring-versions` (the generations of the
- * Spring projects API): the OSS branches (7.0.x, 7.1.x, main) for an OSS release, and the
- * commercial (long-term support) generations for a long-term support one, whose branch is
- * embargoed/lts/<generation> until resolveLtsBranches finds the one that it is. Oldest first.
+ * The candidates for the branch of a tag, from the milestones of the generations (7.2.x) of the OSS and
+ * the commercial repository: the OSS branches (7.0.x, 7.1.x, main) for an OSS release, and the commercial
+ * (long-term support) generations for a long-term support one, whose branch is embargoed/lts/<branch>
+ * (the `Branch:` line of its milestone, or its name). Oldest first.
  */
-export function candidatesOf(kind, generations, today) {
+export function candidatesOf(kind, today, milestones) {
   const wanted = kind === "oss" ? "OSS" : "COMMERCIAL";
-  return listGenerations(generations, today)
+  return listGenerations(today, milestones)
     .filter((g) => g.type === wanted)
     .map((g) => ({
       generation: g.generation,
-      branch: kind === "oss" ? g.branch : `embargoed/lts/${g.generation}`,
+      branch: kind === "oss" ? g.branch : `embargoed/lts/${g.branch}`,
     }));
 }
 
 /**
- * The commercial branch of each long-term support generation, which is embargoed/lts/<name> of
- * the generation if the repository has it, and else the one embargoed/lts/* branch that no
- * generation is named after, whose gradle.properties has a version of the major and minor of
- * the generation: Spring Session's generation 2021.2.x is the branch embargoed/lts/2.7.x, at
- * 2021.2.9-SNAPSHOT. Only the commercial branches are looked at: for these generations the OSS
- * ones do not matter any more. A generation that has none keeps embargoed/lts/<name>, so that
- * the branches that are missing are listed with the others. More than one fails.
+ * The branch that a tag is merged into, and the branches that it is merged forward through: the
+ * candidate of the generation of the tag (7.0.x), and every newer one. A generation that is no candidate
+ * (it has no open milestone of that kind) is an error, and nothing guesses another branch for it.
  */
-export async function resolveLtsBranches(candidates, { octokit, repository }) {
-  const prefix = "embargoed/lts/";
-  const refs = await call(
-    `Listing the long-term support branches of ${repository}`,
-    octokit.paginate(octokit.rest.git.listMatchingRefs, {
-      ...parseRepository(repository),
-      ref: "heads/embargoed/lts",
-      per_page: 100,
-    }),
-  );
-  const existing = refs
-    .map((r) => r.ref.replace(/^refs\/heads\//, ""))
-    .filter((branch) => branch.startsWith(prefix))
-    .sort();
-  const named = new Set(
-    candidates.map((c) => c.branch).filter((b) => existing.includes(b)),
-  );
-  const others = existing.filter((branch) => !named.has(branch));
-  const versions = new Map();
-  const resolved = [];
-  for (const candidate of candidates) {
-    if (existing.includes(candidate.branch)) {
-      resolved.push(candidate);
-      continue;
-    }
-    const wanted = majorMinor(candidate.generation);
-    const matches = [];
-    for (const branch of others) {
-      if (!versions.has(branch)) {
-        versions.set(branch, await branchVersion(octokit, repository, branch));
-      }
-      const version = versions.get(branch);
-      if (version && majorMinor(version) === wanted) {
-        matches.push({ branch, version });
-      }
-    }
-    if (matches.length > 1) {
-      throw new TitledError(
-        "No branch for the generation",
-        `The generation ${candidate.generation} could be the branch ${matches.map((m) => `${m.branch} (${m.version})`).join(" or ")} of ${repository}: nothing was changed`,
-      );
-    }
-    resolved.push(
-      matches.length === 1
-        ? { ...candidate, branch: matches[0].branch }
-        : candidate,
-    );
-  }
-  return resolved;
-}
-
-/**
- * The branch that a tag is merged into, and the branches that it is merged forward
- * through. It is the candidate that is named after the generation of the tag (7.0.x) and,
- * if there is none, the candidate whose gradle.properties has a version of the same major
- * and minor as the tag (main at 7.2.0-SNAPSHOT for 7.2.0, or embargoed/lts/2.7.x at
- * 2021.2.9-SNAPSHOT for 2021.2.9). None, or more than one, is an error. The chain is that
- * candidate and every newer one.
- */
-export async function resolveChain(
-  { kind, generation, baseVersion, tag, ossRepository, commercialRepository },
-  candidates,
-  { octokit },
-) {
-  const repository = kind === "oss" ? ossRepository : commercialRepository;
-  let index = candidates.findIndex((c) => c.generation === generation);
+export function resolveChain({ generation, tag, repository }, candidates) {
+  const index = candidates.findIndex((c) => c.generation === generation);
   if (index < 0) {
-    const wanted = majorMinor(baseVersion);
-    const matches = [];
-    for (const [i, candidate] of candidates.entries()) {
-      const version = await branchVersion(
-        octokit,
-        repository,
-        candidate.branch,
-      );
-      if (version && majorMinor(version) === wanted) {
-        matches.push({ i, branch: candidate.branch, version });
-      }
-    }
-    if (matches.length !== 1) {
-      throw new TitledError(
-        "No branch for the tag",
-        matches.length === 0
-          ? `${tag} is in the generation ${generation}, which is no branch of ${repository} (${candidates.map((c) => c.branch).join(", ") || "none"}), and none of them has a version ${wanted}.x in gradle.properties: nothing was changed`
-          : `${tag} could be merged into ${matches.map((m) => `${m.branch} (${m.version})`).join(" or ")}: nothing was changed`,
-      );
-    }
-    index = matches[0].i;
+    throw new TitledError(
+      "No branch for the tag",
+      `${tag} is in the generation ${generation}, which has no open milestone ${generation} that says it is supported in ${repository} (${candidates.map((c) => c.generation).join(", ") || "none"}): nothing was changed`,
+    );
   }
   return candidates.slice(index);
 }
@@ -192,12 +81,11 @@ export async function plan(
     ossRepository,
     commercialRepository,
     project,
-    apiUrl,
     ref: refInput = "",
     dryRun = false,
     today = new Date().toISOString().slice(0, 10),
   },
-  { octokit, fetch },
+  { octokit },
 ) {
   const tag = releaseVersion;
   // the tag itself as the ref is no ref: it is a dry run with the tag
@@ -280,26 +168,17 @@ export async function plan(
         `${repository} has no tag ${tag}, and no ref was given, so there is nothing to merge: nothing was changed. Push the tag, or do a dry run with the input ref (a branch or a commit of ${commercialRepository}, for example release/${tag}).`,
       );
     }
-    const generations = await readGenerations({ apiUrl, project }, { fetch });
-    const listed = candidatesOf(kind, generations, today);
-    const candidates =
-      kind === "oss"
-        ? listed
-        : await resolveLtsBranches(listed, {
-            octokit,
-            repository: commercialRepository,
-          });
-    const chain = await resolveChain(
+    const candidates = candidatesOf(kind, today, {
+      oss: await listMilestones(octokit, ossRepository),
+      commercial: await listMilestones(octokit, commercialRepository),
+    });
+    const chain = resolveChain(
       {
-        kind,
         generation,
-        baseVersion,
         tag,
-        ossRepository,
-        commercialRepository,
+        repository: kind === "oss" ? ossRepository : commercialRepository,
       },
       candidates,
-      { octokit },
     );
     const branches = [];
     for (const candidate of chain) {
@@ -438,11 +317,10 @@ async function mainTrain() {
         {
           ...versions,
           ...common,
-          apiUrl: core.getInput("api-url"),
           ref,
           dryRun,
         },
-        { octokit, fetch },
+        { octokit },
       ),
   );
   for (const { level, title, message } of notices) {
@@ -491,11 +369,10 @@ export async function main() {
         required: true,
       }),
       project: core.getInput("project", { required: true }),
-      apiUrl: core.getInput("api-url"),
       ref: core.getInput("ref"),
       dryRun,
     },
-    { octokit, fetch },
+    { octokit },
   );
   for (const { level, title, message } of notices) {
     if (level === "warning") {

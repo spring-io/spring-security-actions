@@ -60,7 +60,9 @@ const labelName = (label) => (typeof label === "string" ? label : label.name);
  * destination repository, as issues with the same title, labels, issue type, assignees and
  * milestone, and closed if the original is. Nothing else is copied: not the body, which can
  * name the source, and not the comments. Nothing is added to a copy either. The milestone
- * is never created: it has to exist in both repositories.
+ * is never created: it has to exist in both repositories (a milestone of the same title, or
+ * the one that `destinationMilestone` names: the source and the destination may be one
+ * repository, if the two milestones are not the same one).
  *
  * - A label that the destination lacks is created, with the colour and the description that
  *   it has in the source.
@@ -76,13 +78,24 @@ const labelName = (label) => (typeof label === "string" ? label : label.name);
  * (or would be) created; and the assignees that were left out, with their issues.
  */
 export async function run(
-  { source, destination, milestone, dryRun = false },
+  {
+    source,
+    destination,
+    milestone,
+    destinationMilestone: destinationTitle = milestone,
+    dryRun = false,
+  },
   { octokit },
 ) {
   const from = parseRepository(source);
   const to = parseRepository(destination);
-  if (source.toLowerCase() === destination.toLowerCase()) {
-    throw new Error(`The source and the destination are both ${source}`);
+  if (
+    source.toLowerCase() === destination.toLowerCase() &&
+    milestone === destinationTitle
+  ) {
+    throw new Error(
+      `The source and the destination are both the milestone ${milestone} of ${source}`,
+    );
   }
   const sourceMilestone = await findMilestone(octokit, source, milestone);
   if (!sourceMilestone) {
@@ -94,12 +107,14 @@ export async function run(
   const destinationMilestone = await findMilestone(
     octokit,
     destination,
-    milestone,
+    destinationTitle,
   );
-  if (!destinationMilestone) {
+  // a dry run writes nothing, so it may be run before the milestone is made: it says what
+  // would be copied all the same
+  if (!destinationMilestone && !dryRun) {
     throw new TitledError(
       "Milestone not found",
-      `${destination} has no milestone ${milestone}: it is not created, as it has to exist in both repositories`,
+      `${destination} has no milestone ${destinationTitle}: it is not created, as it has to exist in both repositories`,
     );
   }
 
@@ -300,7 +315,10 @@ const code = (names) => names.map((name) => `\`${name}\``).join(", ");
  * The summary of a run: what was copied (or, in a dry run, what would be), with the link to
  * every original, the labels that were created, and the assignees that were left out.
  */
-export function summaryOf({ source, destination, milestone }, result) {
+export function summaryOf(
+  { source, destination, milestone, destinationMilestone = milestone },
+  result,
+) {
   const { copied, skipped, labelsToCreate, dropped, dryRun } = result;
   const header = [
     "Original",
@@ -319,7 +337,7 @@ export function summaryOf({ source, destination, milestone }, result) {
     item.assignees.join(", ") || "none",
   ]);
   const lines = [
-    `### Issues of the milestone ${milestone}: ${source} to ${destination}${dryRun ? " (dry run)" : ""}`,
+    `### Issues of the milestone ${milestone}: ${source} to ${destination}${destinationMilestone === milestone ? "" : ` (milestone ${destinationMilestone})`}${dryRun ? " (dry run)" : ""}`,
     "",
   ];
   if (copied.length > 0) {
@@ -359,12 +377,24 @@ export async function main() {
     .split("\n")
     .map((m) => m.trim())
     .filter(Boolean);
+  const destinationMilestone = core.getInput("destination-milestone").trim();
+  if (destinationMilestone && milestones.length !== 1) {
+    throw new Error(
+      "destination-milestone is for one milestone: the input milestone has " +
+        `${milestones.length}`,
+    );
+  }
   const dryRun = core.getInput("dry-run").trim().toLowerCase() === "true";
   const octokit = createOctokit({ token: core.getInput("token") });
   let copied = 0;
   let skipped = 0;
   for (const milestone of milestones) {
-    const input = { source, destination, milestone };
+    const input = {
+      source,
+      destination,
+      milestone,
+      ...(destinationMilestone && { destinationMilestone }),
+    };
     const result = await run({ ...input, dryRun }, { octokit });
     addSummary(summaryOf(input, result));
     copied += result.copied.length;
@@ -373,7 +403,7 @@ export async function main() {
       core.info(`Skipped ${item.from}: copied to ${destination}#${item.to}`);
     }
     core.notice(
-      `${dryRun ? "Would copy" : "Copied"} ${result.copied.length} from ${source} to ${destination} for the milestone ${milestone}, and skipped ${result.skipped.length} that were copied already`,
+      `${dryRun ? "Would copy" : "Copied"} ${result.copied.length} from ${source} to ${destination} for the milestone ${milestone}${destinationMilestone ? ` (into ${destinationMilestone})` : ""}, and skipped ${result.skipped.length} that were copied already`,
       { title: dryRun ? "Issues to copy" : "Issues copied" },
     );
   }

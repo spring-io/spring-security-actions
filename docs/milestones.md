@@ -15,6 +15,31 @@ The active embargoed branch (`embargoed/active/7.0.x`) is at the version of the 
 
 A freeze from `7.0.9-SNAPSHOT` to `7.0.10-SNAPSHOT` closes `7.0.9` (OSS), `7.0.9.1` and `7.0.10` (commercial), and makes OSS `7.0.10` and the commercial `7.0.10.1` and `7.0.11`. It does it from the version that the branches have after the bump, `7.0.10-SNAPSHOT`, with the step [ensure-milestones](../ensure-milestones/README.md): the version `7.0.9-SNAPSHOT` gives the same state one release earlier, so the same step checks a project that has not been frozen yet. [The code freeze guide](code-freeze.md#the-milestones-of-a-cycle) has the rules, and what a `.0` version does. The due dates and the release trains are not made by the freeze: they are set by people, and followed by the workflow below.
 
+## The milestones of the generations
+
+A generation of a project (`7.2.x`) has a milestone of that title, and these milestones say which generations are developed and supported. [list-branches](../list-branches/README.md) (the code freeze), [plan-post-publish](../plan-post-publish/README.md) and `spring-versions` (zsh-plugins) read them, and nothing else: a project with no milestone of a generation fails. (`spring-versions` adds the Spring projects API for what they lack.)
+
+### EOL and EOD
+
+Two things end for a generation, in OSS and in the commercial repository:
+
+- **EOL (end of life)** is the last day of support. The Spring projects API has it (`ossSupportEndDate`, `commercialSupportEndDate`), and it is the **due date of the milestone** `7.2.x`, which the nightly run copies from the API when the milestone has none. A milestone with no due date has no EOL.
+- **EOD (end of development)** is the **milestone being closed**. The EOL implies the EOD: the nightly run closes a milestone the day after its EOL. A milestone can be closed earlier, by hand, when nothing is developed any more: that is an EOD before the EOL, and support goes on until the EOL.
+
+The EOD decides the branch structure: a generation has OSS development (frozen and active branches) until its OSS EOD, and then commercial development (`embargoed/lts/<branch>`) until its commercial EOD. Between the commercial EOD and the commercial EOL it is only supported (`SUPPORT_ONLY`, `COMMERCIAL SUPPORT, NO DEVELOPMENT` in `spring-versions`): nothing is frozen or merged for it.
+
+| The milestone of `7.2.x` | What it says |
+|---|---|
+| open in the OSS repository | the generation is **OSS**: it is frozen, and a tag of it is merged forward through its OSS branches |
+| closed in the OSS repository, open in the commercial one | the OSS EOD has come: the generation is **commercial** (long-term support): `embargoed/lts/7.2.x`. Close the OSS milestone when OSS development ends before the OSS EOL, for example because the next release would come after it |
+| closed in the commercial repository before its due date | the commercial EOD has come, but not the EOL: **supported, no development**. Nothing is frozen or merged for it, and `spring-versions` shows it apart |
+| a title that is no generation: `Planning: 8.0.x` | a generation that is only planned: it has no branch, and nothing reads it. Rename it to `8.0.x` when the work starts |
+| the line `Branch: main` in the description (OSS) | this is the generation that main is: **nothing else says it**. The workflow [create-generation](create-generation.md) moves the line to the next one |
+| the line `Branch: 2.7.x` in the description | the branch is not named after the generation: Spring Session's `2021.2.x` is `embargoed/lts/2.7.x` |
+| the due date | the **EOL** (the last day of support) of that kind. None: no EOL |
+
+The nightly run ([sync-generations](../sync-generations/README.md)) gives an open milestone with no due date its EOL from the API (the OSS EOL in OSS, the commercial EOL in the commercial repository), and **closes a milestone the day after its EOL**, which is its EOD. A date that is set by hand is never changed. Where an EOD and an EOL disagree (a milestone that is open after its EOL, or that is closed before it: `OSS EOD before OSS EOL 2026-12-31`), the code freeze and `spring-versions` warn.
+
 ## The due date is the release train
 
 The **due date of the OSS milestone** of a release is the date of its release train: `2026-11-19` is the train `2026.11.19`, the branch of that name in the release train repository. The release (`release/7.0.9`) joins it, and the hotfix (`release/7.0.9.1`) joins it too, **through the release workflow**, once it has built the branch against the train. A release that is not built is not joined: a hotfix has no branch when the active branch has nothing that the frozen one lacks, and that is not an error. The milestone of the hotfix is due on the **commercial general availability** of the train (`schedule.publication.commercial-general-availability`), and the commercial milestone `7.0.9` is due when the OSS one is.
@@ -27,7 +52,7 @@ The description of the milestones says whether they asked for a train and whethe
 | `Release Train: 2026.11.19` | the train says that the release joined |
 | `Hotfix: no changes. ...` | written by the release workflow, which compared the active branch with the frozen one and found nothing to build: it says whether the hotfix will join the train of its OSS version if changes are made. A missing branch alone does not say it (the hotfix may not be built yet) |
 | `INFO: ...` | why a request waits: the train does not exist yet. Not an error |
-| `ERROR: ...` | what stops it: the join date passed, the support ended, the hotfix is not aligned, the train is ready. **Next to the state line, never in its place, and it fails the build** |
+| `ERROR: ...` | what stops it: the join date passed, the EOD came, the hotfix is not aligned, the train is ready. **Next to the state line, never in its place, and it fails the build** |
 
 The full table, with an example of every state, is in [the README of sync-milestone](../sync-milestone/README.md#the-header-of-a-description). A release that is not in a train has no lines. A person asks for a train with the due date of the OSS milestone, or by typing `Release Train Requested: <train>` on any milestone.
 
@@ -42,8 +67,8 @@ A long-term support version has no OSS milestone, so its line is what names its 
 
 Two more checks fail the build, and each has an override that is a line of the milestone, and is said in the error:
 
-- **The support timeline.** The due date must be on or before the end of the support of the generation (the OSS end for an OSS milestone, the commercial end for a hotfix or long-term support), from the Spring projects API. `Support Override: <reason>` allows it.
-- **The release that a hotfix implies.** The fixes of `7.0.9.1` ship again in `7.0.10`, due the same day. It must be inside OSS support too, or the hotfix does not join (and `7.0.10` is not asked for): the error is on the milestone of the hotfix, and `Support Override: <reason>` allows it.
+- **The EOL and the EOD.** The due date must be before the EOD of the generation (see [EOL and EOD](#eol-and-eod)): the OSS EOD for an OSS milestone, the commercial EOD for a hotfix or long-term support. It has come if the milestone of the generation (`7.0.x`) in the OSS or the commercial repository is closed, or if its EOL (its due date) is before the due date. A generation with no milestone cannot be checked. `Support Override: <reason>` allows it.
+- **The release that a hotfix implies.** The fixes of `7.0.9.1` ship again in `7.0.10`, due the same day. It must be before the OSS EOD too, or the hotfix does not join (and `7.0.10` is not asked for): the error is on the milestone of the hotfix, and `Support Override: <reason>` allows it.
 - **The hotfix and the next patch.** When `7.0.9.1` joined, `7.0.10` is due on the commercial general availability of its train. The commercial `7.0.10` asks for the train of that date until OSS has its milestone, which the code freeze makes from it (due date and description). If the OSS due date is another, the commercial milestone has the error. `Alignment Override: <reason>` allows it.
 
 ## What happens when a milestone is edited
@@ -72,7 +97,7 @@ Errors are written next to the state, and **every one fails the run** that finds
 | `ERROR: Cannot leave the Release Train 2026.11.19: it is ready` | The release is ready in the train that the due date moved it out of, and a ready train cannot be left. It keeps `Release Train: 2026.11.19`. | Sort it out in the release train, then edit the milestone again. |
 | `ERROR: The Release Train 2026.11.19 has no commercial-general-availability` | The hotfix has no date to be due on. | Add `schedule.publication.commercial-general-availability` to the train. |
 | `ERROR: The join date of the Release Train 2026.11.19 (2026-11-04) has passed` | The train is closed to new releases. It keeps its request. | Ask for the next train (move the due date), or have the join date of the train moved. |
-| `ERROR: OSS support of 7.0.x ended on ...` (or `Commercial support`) | The due date is after the end of the support of the generation. | Move the due date, or add `Support Override: <reason>`. |
+| `ERROR: OSS EOL of 7.0.x is ..., and its EOD comes with it, ...` (or `Commercial EOL`, or `OSS EOD of 7.0.x: the milestone ... is closed`) | The due date is after the EOL of the generation, or its milestone is closed (the EOD). | Move the due date, or add `Support Override: <reason>`. |
 | `ERROR: OSS 7.0.10 is due ..., but hotfix 7.0.9.1 joined ...` | The OSS milestone of the next patch is not due on the commercial general availability of the train of the hotfix. | Set the due date that the error says, or add `Alignment Override: <reason>`. |
 
 The release workflow ([release-branches](release-branches.md)) runs the same action after the release joins (`dispatch: false`, which assumes the release joined, unless the join failed: `join-failed`): it writes the `Release Train:` line, or leaves the request with its error.
@@ -210,6 +235,8 @@ The run, in order:
 The writes of this run are edits of the user of the token, so the runs that they start (the caller of the commercial repository, and the one that the OSS caller dispatches) end as skipped. They are decided by a job of their own that has no queue, so they do not wait behind this run: the queue holds only the runs that have work.
 
 ### The nightly run
+
+The run starts with the milestones of the generations (see above): due dates from the API, and a milestone is closed when it is past due.
 
 The schedule of the caller runs all the milestones every night (08:00 UTC, which is 2 AM in US Central in winter and 3 AM in summer), on the default branch of the commercial repository. First it syncs all the milestones, which writes the train lines that the train now supports. Then it starts the release workflow on the embargoed branches, so that each release branch and snapshot branch is built again with the dependency updates that the train has now, a fresh build runs the tests, and the snapshot is published:
 

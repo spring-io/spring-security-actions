@@ -2,7 +2,7 @@
   "name": "list-branches",
   "version": "0.0.1",
   "private": true,
-  "description": "Lists the OSS and the commercial (long-term support) branches of a Spring project from the Spring projects API, and checks the overrides of them",
+  "description": "Lists the OSS and the commercial (long-term support) branches of a Spring project from the milestones of its generations and the Spring projects API, and checks the overrides of them",
   "type": "module",
   "engines": {
     "node": ">=24"

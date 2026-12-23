@@ -36,12 +36,8 @@ inputs:
     description: "The commercial repository (owner/repo), which has the embargoed and release branches."
     required: true
   project:
-    description: "The project in the Spring projects API, for example spring-security."
+    description: "The name of the project, for example spring-security. The generations come from the `*.x` milestones of the OSS and the commercial repository."
     required: true
-  api-url:
-    description: "The Spring projects API."
-    required: false
-    default: "https://api.spring.io"
   dry-run:
     description: "true if the run is a dry run, which the summary says."
     required: false

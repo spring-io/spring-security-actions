@@ -1,24 +1,29 @@
 name: "list-branches"
-description: "Lists the OSS and the commercial (long-term support) branches of a Spring project from the Spring projects API, and checks the overrides of them"
+description: "Lists the OSS and the commercial (long-term support) branches of a Spring project from the milestones of its generations (7.2.x), and checks the overrides of them"
 
 inputs:
   project:
-    description: "The slug of the project in the Spring projects API, for example `spring-security`."
-    required: true
+    description: "The name of the project, for the messages. Not needed: the repositories say everything."
+    required: false
   branches:
-    description: "The OSS branches to freeze, separated by commas, the oldest first (`7.1.x,main`). Empty: all the OSS generations of the API."
+    description: "The OSS branches to freeze, separated by commas, the oldest first (`7.1.x,main`). Empty: all the OSS generations of the milestones."
     required: false
   lts-branches:
-    description: "The commercial (long-term support) generations to freeze, separated by commas, the oldest first (`6.4.x,6.5.x`). Empty: all the commercial generations of the API."
+    description: "The commercial (long-term support) generations to freeze, separated by commas, the oldest first (`6.4.x,6.5.x`). Empty: all the commercial generations of the milestones."
     required: false
-  api-url:
-    description: "The Spring projects API."
+  oss-repository:
+    description: "The OSS repository (owner/repo), whose milestones of the generations (7.2.x) say which ones are OSS. Empty: its milestones are not read."
     required: false
-    default: "https://api.spring.io"
+  commercial-repository:
+    description: "The commercial repository (owner/repo), whose milestones of the generations say which ones are commercial (long-term support). Empty: its milestones are not read."
+    required: false
+  token:
+    description: "A token that can read the milestones of the repositories. Empty: they are read without one (the OSS repository is public)."
+    required: false
 
 outputs:
   oss-branches:
-    description: "The OSS branches, separated by commas, the oldest first. The newest generation is main."
+    description: "The OSS branches, separated by commas, the oldest first. The one that main is has the line `Branch: main` in its milestone."
   lts-branches:
     description: "The commercial generations, separated by commas, the oldest first. Their branches are embargoed/lts/<generation>."
 
