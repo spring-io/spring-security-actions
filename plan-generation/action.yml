@@ -37,6 +37,8 @@ outputs:
     description: "The file with the plan, as JSON: the versions, the branches, What's New, the milestones, and the problems. It is written even if there are problems."
   generation:
     description: "The generation, 7.2.x. Empty if the version of main could not be read."
+  next-generation:
+    description: "The generation that main moves to, 7.3.x."
   old-version:
     description: "The version of main without -SNAPSHOT, 7.2.0."
   next-version:

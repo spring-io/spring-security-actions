@@ -254,6 +254,7 @@ export async function main() {
   core.setOutput("plan-file", planFile);
   core.setOutput("generation", plan.generation ?? "");
   core.setOutput("next-version", plan.next ?? "");
+  core.setOutput("next-generation", plan.nextGeneration ?? "");
   core.setOutput("old-version", plan.oldVersion ?? "");
   core.setOutput("frozen-milestone", plan.frozenMilestone ?? "");
   core.setOutput("active-milestone", plan.activeMilestone ?? "");

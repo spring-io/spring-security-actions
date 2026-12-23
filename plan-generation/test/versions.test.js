@@ -39,6 +39,7 @@ describe("deriveVersions", () => {
       generation: "7.2.x",
       next: "7.3.0-SNAPSHOT",
       nextMajorMinor: "7.3",
+      nextGeneration: "7.3.x",
       frozenMilestone: "7.3.0-M1",
       activeMilestone: "7.3.0-M2",
       problems: [],
@@ -57,6 +58,7 @@ describe("deriveVersions", () => {
     expect(deriveVersions("7.2.0-SNAPSHOT", "8.0.0-SNAPSHOT")).toMatchObject({
       next: "8.0.0-SNAPSHOT",
       nextMajorMinor: "8.0",
+      nextGeneration: "8.0.x",
       frozenMilestone: "8.0.0-M1",
       problems: [],
     });

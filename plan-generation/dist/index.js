@@ -36844,6 +36844,7 @@ function parseVersion(text) {
  * - oldVersion: the version without -SNAPSHOT, 7.2.0
  * - generation: <major>.<minor>.x of it, 7.2.x
  * - next: 7.3.0-SNAPSHOT (<major>.<minor + 1>.0-SNAPSHOT), or the override
+ * - nextGeneration: 7.3.x, the generation that main moves to
  * - nextMajorMinor: 7.3, what the title of What's New says
  * - frozenMilestone, activeMilestone: the milestones of the first two milestone releases of
  *   the next version, 7.3.0-M1 and 7.3.0-M2
@@ -36890,6 +36891,7 @@ function deriveVersions(current, override = "") {
     generation: `${major}.${minor}.x`,
     next,
     nextMajorMinor: `${nextMajor}.${nextMinor}`,
+    nextGeneration: `${nextMajor}.${nextMinor}.x`,
     frozenMilestone: `${release}-M1`,
     activeMilestone: `${release}-M2`,
     problems,
@@ -37212,6 +37214,7 @@ async function main() {
   setOutput("plan-file", planFile);
   setOutput("generation", plan.generation ?? "");
   setOutput("next-version", plan.next ?? "");
+  setOutput("next-generation", plan.nextGeneration ?? "");
   setOutput("old-version", plan.oldVersion ?? "");
   setOutput("frozen-milestone", plan.frozenMilestone ?? "");
   setOutput("active-milestone", plan.activeMilestone ?? "");
