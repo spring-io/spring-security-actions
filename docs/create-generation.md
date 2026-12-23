@@ -36,6 +36,7 @@ An example, with `gradle.properties` of OSS `main` at `version=7.2.0-SNAPSHOT`:
    - `7.3.0-M1` in OSS and in the commercial repository, and `7.3.0-M2` in the commercial one, are made with a title and nothing else. A milestone that exists is used as it is.
    - [copy-milestone-issues](../copy-milestone-issues/README.md) copies all the issues of the commercial milestone of the old version (`7.2.0`, closed or open, as are its issues) into the commercial `7.3.0-M1`. If there is no `7.2.0`, nothing is copied, and the summary says so.
    - [ensure-milestone](../ensure-milestone/README.md) closes the commercial `7.3.0-M1`, even if nothing was copied. One that is closed already is left alone.
+   - [sync-generations](../sync-generations/README.md) makes the OSS milestone `7.3.x` of the generation that main moves to, with the line `Branch: main` (the milestones of the generations say which branch main is: [list-branches](../list-branches/README.md) and `spring-versions` read it), and takes that line out of the milestone of the generation before it (`7.2.x`, which now has a branch of its own).
 
 ### What's New
 

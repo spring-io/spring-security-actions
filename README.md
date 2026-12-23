@@ -16,7 +16,7 @@ They are written in JavaScript (Node 24), and every one of them is **self contai
 | [`apply-generation`](apply-generation/README.md) | Makes a new generation locally: its branches, the version commit and the What's New commit on OSS `main`, and the merges forward into the embargoed `main` branches. |
 | [`backup-branches`](backup-branches/README.md) | Backs up branches that are going to be deleted, in a clone with only those branches, with the commands to restore them. |
 | [`check-not-ready`](check-not-ready/README.md) | Fails if the release train has the release as ready already. |
-| [`check-oss-support`](check-oss-support/README.md) | Fails if the OSS support of the generation of a version ends before a date, from the Spring projects API. |
+| [`check-oss-support`](check-oss-support/README.md) | Fails if the generation of a version has reached its EOD (end of development) by a date, as the milestone of the generation (`7.0.x`) says: closed, or its EOL (end of life, the due date) before the date. |
 | [`compare-branches`](compare-branches/README.md) | Whether a branch has changes that another branch lacks: a hotfix is only built for an active embargoed branch that differs from the frozen one. |
 | [`close-milestones`](close-milestones/README.md) | Closes the milestone of each release of a code freeze, and of the trackers of the fixes of the active branch. It never deletes one. |
 | [`compute-release-version`](compute-release-version/README.md) | The release version of a snapshot version, and its due date, from the milestones of a repository. |
@@ -33,7 +33,7 @@ They are written in JavaScript (Node 24), and every one of them is **self contai
 | [`generation-summary`](generation-summary/README.md) | Writes the summary of the creation of a generation, and fails if it has problems. |
 | [`git-identity`](git-identity/README.md) | Sets who commits: `github-actions[bot]` by default. |
 | [`join-train`](join-train/README.md) | Joins a release to the release train, by running the workflow Release Train - Join of the project on the release branch. |
-| [`list-branches`](list-branches/README.md) | The OSS and the commercial (long-term support) branches of a Spring project, from the Spring projects API, and the check of an override. |
+| [`list-branches`](list-branches/README.md) | The OSS and the commercial (long-term support) branches of a Spring project, from the milestones of its generations and the Spring projects API, and the check of an override. |
 | [`load-train`](load-train/README.md) | Reads the release train of a date. |
 | [`map-train-versions`](map-train-versions/README.md) | Which versions of a version catalog the release train asks to change, and to what. |
 | [`merge-release`](merge-release/README.md) | Merges the release into the branch of its hotfix. |
@@ -51,6 +51,7 @@ They are written in JavaScript (Node 24), and every one of them is **self contai
 | [`ready-train`](ready-train/README.md) | Runs the workflow Release Train - Ready of the project on each release branch of a code freeze, and waits for it. |
 | [`set-version`](set-version/README.md) | Sets the version of `gradle.properties`, in a commit of its own. |
 | [`start-branch`](start-branch/README.md) | Starts (or resets) a branch at a commit or a branch. |
+| [`sync-generations`](sync-generations/README.md) | Keeps the milestones of the generations (`7.2.x`) in step with their support: fills in the due date from the API, closes the ones that are past due, and moves the line `Branch: main`. |
 | [`sync-milestone`](sync-milestone/README.md) | Keeps the milestones of a release in step with its release train: joins and leaves the train when a due date or a `Release Train:` line changes. |
 | [`update-versions`](update-versions/README.md) | Changes the versions of a version catalog, with one commit for each. |
 

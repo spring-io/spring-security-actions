@@ -2,7 +2,7 @@ name: create-generation
 
 # A new generation of a project (7.2.x), made by hand in December and in June, once the
 # releases are done. It makes the branches of the generation from the branches that are the
-# next one, moves main on to the next version, and makes the milestones of it.
+# next one, moves main on to the next version, and makes the milestones of it (and moves the line `Branch: main` of the milestones of the generations).
 #
 #   1. Plan (read-only). From version= of gradle.properties on main of the OSS repository,
 #      <major>.<minor>.<patch>[-SNAPSHOT] (7.2.0-SNAPSHOT): the generation is <major>.<minor>.x
@@ -163,6 +163,22 @@ jobs:
           repository: ${{ steps.repositories.outputs.commercial-repository }}
           milestone: ${{ steps.plan.outputs.frozen-milestone }}
           close: "true"
+          dry-run: ${{ inputs.dry-run }}
+          token: ${{ secrets.RELEASE_AUTOMATION_TOKEN }}
+      # The milestones of the generations (7.2.x) say which generation main is, with the line Branch: main in
+      # the OSS milestone. Main moves on to the next one, 7.3.x, so the line goes to its milestone, which is made.
+      - name: Name the generation that main moves to
+        id: main-generation
+        if: ${{ steps.plan.outputs.generation != '' }}
+        env:
+          NEXT_VERSION: ${{ steps.plan.outputs.next-version }}
+        run: echo "generation=$(echo "$NEXT_VERSION" | sed -E 's/^([0-9]+\.[0-9]+)\..*/\1.x/')" >> "$GITHUB_OUTPUT"
+      - name: Move the line Branch main to the milestone of the new generation of main
+        if: ${{ steps.plan.outputs.generation != '' }}
+        uses: $/sync-generations
+        with:
+          repository: ${{ steps.repositories.outputs.oss-repository }}
+          main: ${{ steps.main-generation.outputs.generation }}
           dry-run: ${{ inputs.dry-run }}
           token: ${{ secrets.RELEASE_AUTOMATION_TOKEN }}
       # It fails the job if there are problems that the steps before it did not fail for (a dry run).

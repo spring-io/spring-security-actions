@@ -97,6 +97,9 @@ jobs:
         uses: $/list-branches
         with:
           project: ${{ steps.repositories.outputs.project }}
+          oss-repository: ${{ steps.repositories.outputs.oss-repository }}
+          commercial-repository: ${{ steps.repositories.outputs.commercial-repository }}
+          token: ${{ secrets.RELEASE_AUTOMATION_TOKEN }}
           branches: ${{ inputs.branches }}
           lts-branches: ${{ inputs.lts-branches }}
       - name: Read the release train

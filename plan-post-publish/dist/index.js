@@ -28629,7 +28629,6 @@ __nccwpck_require__.d(__webpack_exports__, {
   iW: () => (/* binding */ main),
   et: () => (/* binding */ plan),
   OW: () => (/* binding */ resolveChain),
-  _i: () => (/* binding */ resolveLtsBranches),
   YG: () => (/* binding */ src_summaryOf)
 });
 
@@ -31583,95 +31582,180 @@ function getIDToken(aud) {
 
 //# sourceMappingURL=core.js.map
 ;// CONCATENATED MODULE: ./src/generations.js
-const DEFAULT_API_URL = "https://api.spring.io";
+// This file is the same in list-branches/src and in plan-post-publish/src: each action is built on
+// its own, so each has its copy. Change both together.
+
+/** The title of the milestone of a generation: 7.2.x, 2021.2.x. (Planning: 8.0.x, 3.x and 7.2.1 are not.) */
+const GENERATION_TITLE = /^\d+\.\d+\.x$/;
+const BRANCH_LINE = /^[ \t]*Branch:[ \t]*(\S+)[ \t]*$/im;
 
 /**
- * The generations of a project from the Spring projects API
- * (GET <api>/projects/<project>/generations, a HAL list in _embedded.generations, each
- * with name, initialReleaseDate, ossSupportEndDate and commercialSupportEndDate as YYYY-MM-DD or null): what
- * `spring-versions` shows.
+ * The milestones of a repository that name a generation (7.2.x), as
+ * { title, number, open, due, description, branch }: due is YYYY-MM-DD or null, and branch is the
+ * `Branch: <name>` line of the description, or null. `milestones` are the ones that GitHub has (title,
+ * number, state, due_on, description).
  */
-async function readGenerations({ apiUrl, project }, { fetch }) {
-  const url = `${(apiUrl || DEFAULT_API_URL).replace(/\/$/, "")}/projects/${encodeURIComponent(project)}/generations`;
-  let response;
-  try {
-    response = await fetch(url, {
-      headers: {
-        Accept: "application/hal+json, application/json;q=0.9, */*;q=0.8",
-      },
+function generationMilestones(milestones) {
+  const found = new Map();
+  for (const milestone of milestones ?? []) {
+    if (!GENERATION_TITLE.test(milestone.title ?? "")) {
+      continue;
+    }
+    found.set(milestone.title, {
+      title: milestone.title,
+      number: milestone.number,
+      open: milestone.state === "open",
+      due: milestone.due_on ? milestone.due_on.slice(0, 10) : null,
+      description: milestone.description ?? "",
+      branch: BRANCH_LINE.exec(milestone.description ?? "")?.[1] ?? null,
     });
-  } catch (error) {
-    throw new Error(`Reading ${url} failed: ${error.message}`);
   }
-  if (!response.ok) {
-    throw new Error(
-      `Reading ${url} failed with ${response.status} ${response.statusText ?? ""}`.trim(),
-    );
-  }
-  const body = await response.json();
-  const generations = body?._embedded?.generations;
-  if (!Array.isArray(generations)) {
-    throw new Error(`${url} has no generations`);
-  }
-  return generations;
+  return found;
 }
 
-const initialReleaseOf = (name, date) => {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date ?? "")) {
-    throw new Error(
-      `The generation ${name} has no initialReleaseDate (YYYY-MM-DD) in the Spring projects API, which is the order of the generations`,
-    );
+/** The numbers of a branch, to order the generations that the milestones name: main is the newest. */
+const versionOf = (branch) => {
+  if (branch === "main") {
+    return [Infinity, 0];
   }
-  return date;
+  const match = /^(\d+)\.(\d+)\.x$/.exec(branch);
+  return match ? [Number(match[1]), Number(match[2])] : [Infinity - 1, 0];
 };
 
-/**
- * Oldest first: by the date of the initial release, and then by name. The names cannot be
- * compared by their numbers: Spring Session calls a generation 2021.2.x, which is older than
- * 3.4.x and 4.2.x. The end of the OSS support is no order either, as generations tie on it
- * (Spring Security's 5.8.x and 6.0.x).
- */
-const byRelease = (a, b) =>
-  a.initialRelease.localeCompare(b.initialRelease) ||
-  a.generation.localeCompare(b.generation);
+const byBranch = (a, b) => {
+  const [aMajor, aMinor] = versionOf(a.branch);
+  const [bMajor, bMinor] = versionOf(b.branch);
+  return (
+    (aMajor === bMajor ? 0 : aMajor < bMajor ? -1 : 1) ||
+    aMinor - bMinor ||
+    a.generation.localeCompare(b.generation)
+  );
+};
+
+const supportedOn = (end, today) => end !== null && end >= today;
 
 /**
- * What `spring-versions` shows, in the order of the generations (oldest first). A generation
- * is supported while its commercial support has not ended (a generation with no end date has
- * none): it is OSS while its OSS support has not ended either, and commercial after that. The
- * branch of an OSS generation is its name, except for the newest one, which is main.
+ * The generations of a project and their kind, oldest first, from the milestones of the OSS
+ * repository and of the commercial one (7.2.x): they say everything, with no other source.
  *
- * Each is { type: "OSS" | "COMMERCIAL", generation, branch }.
+ * Two things end for a generation, in the OSS repository and in the commercial one:
+ *
+ *   - EOL (end of life) is the last day of support: the due date of its milestone (the same dates as the
+ *     Spring projects API has). None: no end.
+ *   - EOD (end of development) is its milestone being closed, which happens at its EOL at the latest (the nightly
+ *     run closes a milestone the day after its due date), and earlier when nothing is developed any more.
+ *
+ * So the kind of a generation is the development that is going on:
+ *
+ *   - OSS: the milestone is open in the OSS repository (no OSS EOD yet).
+ *   - COMMERCIAL (long-term support): no OSS development, and the milestone is open in the commercial
+ *     repository. An OSS generation that goes to long-term support early has its OSS milestone closed.
+ *   - SUPPORT_ONLY: the commercial EOD has come, but the commercial EOL has not: supported, and nothing is
+ *     developed, so it is no branch to freeze.
+ *   - none: the commercial EOD has come, and so has its EOL (or it has no commercial milestone).
+ *
+ * The branch is the name, or the `Branch:` line of the description (main, or 2.7.x for 2021.2.x).
+ *
+ * A project with no milestone of a generation in either repository fails: nothing says what is supported.
+ *
+ * Each is { type: "OSS" | "COMMERCIAL" | "SUPPORT_ONLY", generation, branch, ossEol, commercialEol, note },
+ * where the note (or null) says where an EOD and an EOL disagree.
  */
-function listGenerations(generations, today) {
-  const supported = generations
-    .map((g) => ({
-      generation: g.name,
-      initialReleaseDate: g.initialReleaseDate,
-      ossSupportEnd: g.ossSupportEndDate ?? null,
-      commercialSupportEnd: g.commercialSupportEndDate ?? null,
-    }))
-    .filter(
-      (g) => g.commercialSupportEnd !== null && g.commercialSupportEnd >= today,
-    )
-    .map((g) => ({
-      ...g,
-      initialRelease: initialReleaseOf(g.generation, g.initialReleaseDate),
-      type:
-        g.ossSupportEnd !== null && g.ossSupportEnd >= today
-          ? "OSS"
-          : "COMMERCIAL",
-    }))
-    .sort(byRelease);
-  const newestOss = supported.filter((g) => g.type === "OSS").at(-1);
-  return supported.map(({ type, generation }) => ({
-    type,
-    generation,
-    branch:
-      type === "OSS" && generation === newestOss.generation
-        ? "main"
-        : generation,
-  }));
+function listGenerations(today, { oss = [], commercial = [] } = {}) {
+  const ossMilestones = generationMilestones(oss);
+  const commercialMilestones = generationMilestones(commercial);
+  if (ossMilestones.size === 0 && commercialMilestones.size === 0) {
+    throw new Error(
+      "Neither the OSS repository nor the commercial one has a milestone of a generation (7.2.x): they say which generations are supported. Make them, see docs/milestones.md",
+    );
+  }
+
+  const names = new Set([
+    ...ossMilestones.keys(),
+    ...commercialMilestones.keys(),
+  ]);
+  const listed = [];
+  for (const generation of names) {
+    const o = ossMilestones.get(generation);
+    const c = commercialMilestones.get(generation);
+    const ossEol = o?.due ?? null;
+    const commercialEol = c?.due ?? null;
+    const notes = [];
+    let type;
+    if (o?.open) {
+      type = "OSS";
+      if (ossEol !== null && ossEol < today) {
+        notes.push(`OSS milestone open after OSS EOL ${ossEol}`);
+      }
+    } else if (c?.open) {
+      type = "COMMERCIAL";
+      if (o && supportedOn(ossEol, today)) {
+        notes.push(`OSS EOD before OSS EOL ${ossEol}`);
+      }
+      if (commercialEol !== null && commercialEol < today) {
+        notes.push(
+          `commercial milestone open after commercial EOL ${commercialEol}`,
+        );
+      }
+    } else if (c && supportedOn(commercialEol, today)) {
+      type = "SUPPORT_ONLY";
+      notes.push(`commercial EOD before commercial EOL ${commercialEol}`);
+    } else {
+      continue;
+    }
+    listed.push({
+      type,
+      generation,
+      branch: (o?.open ? o : c?.open ? c : (o ?? c))?.branch ?? generation,
+      ossEol,
+      commercialEol,
+      note: notes.length > 0 ? notes.join("; ") : null,
+    });
+  }
+  return listed.sort(byBranch);
+}
+
+/** The next page of a list of GitHub, from the header Link, or undefined. */
+const nextPage = (link) => /<([^>]+)>;\s*rel="next"/.exec(link ?? "")?.[1];
+
+/**
+ * The milestones of a repository (owner/name), open and closed, as GitHub has them. With no repository
+ * there are none.
+ */
+async function readMilestones(
+  { repository, token, githubApiUrl },
+  { fetch },
+) {
+  if (!repository) {
+    return [];
+  }
+  const base = (githubApiUrl || "https://api.github.com").replace(/\/$/, "");
+  let url = `${base}/repos/${repository}/milestones?state=all&per_page=100`;
+  const milestones = [];
+  while (url) {
+    let response;
+    try {
+      response = await fetch(url, {
+        headers: {
+          Accept: "application/vnd.github+json",
+          "User-Agent": "release-automation-actions",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+      });
+    } catch (error) {
+      throw new Error(
+        `Reading the milestones of ${repository} failed: ${error.message}`,
+      );
+    }
+    if (!response.ok) {
+      throw new Error(
+        `Reading the milestones of ${repository} failed with ${response.status} ${response.statusText ?? ""}`.trim(),
+      );
+    }
+    milestones.push(...(await response.json()));
+    url = nextPage(response.headers?.get?.("link"));
+  }
+  return milestones;
 }
 
 ;// CONCATENATED MODULE: ./node_modules/universal-user-agent/index.js
@@ -36560,7 +36644,7 @@ const dist_src_Octokit = Octokit.plugin(requestLog, legacyRestEndpointMethods, p
 ;// CONCATENATED MODULE: ./src/octokit.js
 
 
-const octokit_DEFAULT_API_URL = "https://api.github.com";
+const DEFAULT_API_URL = "https://api.github.com";
 
 /**
  * An Octokit for a token (without one, the requests are unauthenticated). The API URL
@@ -36575,7 +36659,7 @@ function createOctokit({
 } = {}) {
   const octokit = new dist_src_Octokit({
     auth: token || undefined,
-    baseUrl: baseUrl || process.env.GITHUB_API_URL || octokit_DEFAULT_API_URL,
+    baseUrl: baseUrl || process.env.GITHUB_API_URL || DEFAULT_API_URL,
     userAgent: "release-automation-actions",
   });
   // GitHub answers now and then with a 5xx (a 504 "We couldn't respond to your request
@@ -37286,146 +37370,34 @@ function summaryOf(plan) {
 
 const DEFAULT_PLAN_FILE = "post-publish/plan.json";
 
-/** The `version=` of the gradle.properties of a branch, or undefined if it has none. */
-async function branchVersion(octokit, repository, branch) {
-  let response;
-  try {
-    response = await call(
-      `Reading gradle.properties of ${branch} of ${repository}`,
-      octokit.rest.repos.getContent({
-        ...parseRepository(repository),
-        path: "gradle.properties",
-        ref: branch,
-      }),
-    );
-  } catch (error) {
-    if (/failed with 404 /.test(error.message)) {
-      return undefined;
-    }
-    throw error;
-  }
-  const text = Buffer.from(response.data.content ?? "", "base64").toString(
-    "utf8",
-  );
-  return /^version=(.*)$/m.exec(text)?.[1]?.trim();
-}
-
-/** "7.1" of 7.1.3-SNAPSHOT, 7.1.x and 7.1.0-RC1. */
-const majorMinor = (version) => /^(\d+\.\d+)[.-]/.exec(`${version}-`)?.[1];
-
 /**
- * The candidates for the branch of a tag, from `spring-versions` (the generations of the
- * Spring projects API): the OSS branches (7.0.x, 7.1.x, main) for an OSS release, and the
- * commercial (long-term support) generations for a long-term support one, whose branch is
- * embargoed/lts/<generation> until resolveLtsBranches finds the one that it is. Oldest first.
+ * The candidates for the branch of a tag, from the milestones of the generations (7.2.x) of the OSS and
+ * the commercial repository: the OSS branches (7.0.x, 7.1.x, main) for an OSS release, and the commercial
+ * (long-term support) generations for a long-term support one, whose branch is embargoed/lts/<branch>
+ * (the `Branch:` line of its milestone, or its name). Oldest first.
  */
-function candidatesOf(kind, generations, today) {
+function candidatesOf(kind, today, milestones) {
   const wanted = kind === "oss" ? "OSS" : "COMMERCIAL";
-  return listGenerations(generations, today)
+  return listGenerations(today, milestones)
     .filter((g) => g.type === wanted)
     .map((g) => ({
       generation: g.generation,
-      branch: kind === "oss" ? g.branch : `embargoed/lts/${g.generation}`,
+      branch: kind === "oss" ? g.branch : `embargoed/lts/${g.branch}`,
     }));
 }
 
 /**
- * The commercial branch of each long-term support generation, which is embargoed/lts/<name> of
- * the generation if the repository has it, and else the one embargoed/lts/* branch that no
- * generation is named after, whose gradle.properties has a version of the major and minor of
- * the generation: Spring Session's generation 2021.2.x is the branch embargoed/lts/2.7.x, at
- * 2021.2.9-SNAPSHOT. Only the commercial branches are looked at: for these generations the OSS
- * ones do not matter any more. A generation that has none keeps embargoed/lts/<name>, so that
- * the branches that are missing are listed with the others. More than one fails.
+ * The branch that a tag is merged into, and the branches that it is merged forward through: the
+ * candidate of the generation of the tag (7.0.x), and every newer one. A generation that is no candidate
+ * (it has no open milestone of that kind) is an error, and nothing guesses another branch for it.
  */
-async function resolveLtsBranches(candidates, { octokit, repository }) {
-  const prefix = "embargoed/lts/";
-  const refs = await call(
-    `Listing the long-term support branches of ${repository}`,
-    octokit.paginate(octokit.rest.git.listMatchingRefs, {
-      ...parseRepository(repository),
-      ref: "heads/embargoed/lts",
-      per_page: 100,
-    }),
-  );
-  const existing = refs
-    .map((r) => r.ref.replace(/^refs\/heads\//, ""))
-    .filter((branch) => branch.startsWith(prefix))
-    .sort();
-  const named = new Set(
-    candidates.map((c) => c.branch).filter((b) => existing.includes(b)),
-  );
-  const others = existing.filter((branch) => !named.has(branch));
-  const versions = new Map();
-  const resolved = [];
-  for (const candidate of candidates) {
-    if (existing.includes(candidate.branch)) {
-      resolved.push(candidate);
-      continue;
-    }
-    const wanted = majorMinor(candidate.generation);
-    const matches = [];
-    for (const branch of others) {
-      if (!versions.has(branch)) {
-        versions.set(branch, await branchVersion(octokit, repository, branch));
-      }
-      const version = versions.get(branch);
-      if (version && majorMinor(version) === wanted) {
-        matches.push({ branch, version });
-      }
-    }
-    if (matches.length > 1) {
-      throw new TitledError(
-        "No branch for the generation",
-        `The generation ${candidate.generation} could be the branch ${matches.map((m) => `${m.branch} (${m.version})`).join(" or ")} of ${repository}: nothing was changed`,
-      );
-    }
-    resolved.push(
-      matches.length === 1
-        ? { ...candidate, branch: matches[0].branch }
-        : candidate,
-    );
-  }
-  return resolved;
-}
-
-/**
- * The branch that a tag is merged into, and the branches that it is merged forward
- * through. It is the candidate that is named after the generation of the tag (7.0.x) and,
- * if there is none, the candidate whose gradle.properties has a version of the same major
- * and minor as the tag (main at 7.2.0-SNAPSHOT for 7.2.0, or embargoed/lts/2.7.x at
- * 2021.2.9-SNAPSHOT for 2021.2.9). None, or more than one, is an error. The chain is that
- * candidate and every newer one.
- */
-async function resolveChain(
-  { kind, generation, baseVersion, tag, ossRepository, commercialRepository },
-  candidates,
-  { octokit },
-) {
-  const repository = kind === "oss" ? ossRepository : commercialRepository;
-  let index = candidates.findIndex((c) => c.generation === generation);
+function resolveChain({ generation, tag, repository }, candidates) {
+  const index = candidates.findIndex((c) => c.generation === generation);
   if (index < 0) {
-    const wanted = majorMinor(baseVersion);
-    const matches = [];
-    for (const [i, candidate] of candidates.entries()) {
-      const version = await branchVersion(
-        octokit,
-        repository,
-        candidate.branch,
-      );
-      if (version && majorMinor(version) === wanted) {
-        matches.push({ i, branch: candidate.branch, version });
-      }
-    }
-    if (matches.length !== 1) {
-      throw new TitledError(
-        "No branch for the tag",
-        matches.length === 0
-          ? `${tag} is in the generation ${generation}, which is no branch of ${repository} (${candidates.map((c) => c.branch).join(", ") || "none"}), and none of them has a version ${wanted}.x in gradle.properties: nothing was changed`
-          : `${tag} could be merged into ${matches.map((m) => `${m.branch} (${m.version})`).join(" or ")}: nothing was changed`,
-      );
-    }
-    index = matches[0].i;
+    throw new TitledError(
+      "No branch for the tag",
+      `${tag} is in the generation ${generation}, which has no open milestone ${generation} that says it is supported in ${repository} (${candidates.map((c) => c.generation).join(", ") || "none"}): nothing was changed`,
+    );
   }
   return candidates.slice(index);
 }
@@ -37459,12 +37431,11 @@ async function plan(
     ossRepository,
     commercialRepository,
     project,
-    apiUrl,
     ref: refInput = "",
     dryRun = false,
     today = new Date().toISOString().slice(0, 10),
   },
-  { octokit, fetch },
+  { octokit },
 ) {
   const tag = releaseVersion;
   // the tag itself as the ref is no ref: it is a dry run with the tag
@@ -37547,26 +37518,17 @@ async function plan(
         `${repository} has no tag ${tag}, and no ref was given, so there is nothing to merge: nothing was changed. Push the tag, or do a dry run with the input ref (a branch or a commit of ${commercialRepository}, for example release/${tag}).`,
       );
     }
-    const generations = await readGenerations({ apiUrl, project }, { fetch });
-    const listed = candidatesOf(kind, generations, today);
-    const candidates =
-      kind === "oss"
-        ? listed
-        : await resolveLtsBranches(listed, {
-            octokit,
-            repository: commercialRepository,
-          });
-    const chain = await resolveChain(
+    const candidates = candidatesOf(kind, today, {
+      oss: await listMilestones(octokit, ossRepository),
+      commercial: await listMilestones(octokit, commercialRepository),
+    });
+    const chain = resolveChain(
       {
-        kind,
         generation,
-        baseVersion,
         tag,
-        ossRepository,
-        commercialRepository,
+        repository: kind === "oss" ? ossRepository : commercialRepository,
       },
       candidates,
-      { octokit },
     );
     const branches = [];
     for (const candidate of chain) {
@@ -37705,11 +37667,10 @@ async function mainTrain() {
         {
           ...versions,
           ...common,
-          apiUrl: getInput("api-url"),
           ref,
           dryRun,
         },
-        { octokit, fetch },
+        { octokit },
       ),
   );
   for (const { level, title, message } of notices) {
@@ -37758,11 +37719,10 @@ async function main() {
         required: true,
       }),
       project: getInput("project", { required: true }),
-      apiUrl: getInput("api-url"),
       ref: getInput("ref"),
       dryRun,
     },
-    { octokit, fetch },
+    { octokit },
   );
   for (const { level, title, message } of notices) {
     if (level === "warning") {
@@ -37795,6 +37755,5 @@ var __webpack_exports__candidatesOf = __webpack_exports__.kW;
 var __webpack_exports__main = __webpack_exports__.iW;
 var __webpack_exports__plan = __webpack_exports__.et;
 var __webpack_exports__resolveChain = __webpack_exports__.OW;
-var __webpack_exports__resolveLtsBranches = __webpack_exports__._i;
 var __webpack_exports__summaryOf = __webpack_exports__.YG;
-export { __webpack_exports__DEFAULT_PLAN_FILE as DEFAULT_PLAN_FILE, __webpack_exports__candidatesOf as candidatesOf, __webpack_exports__main as main, __webpack_exports__plan as plan, __webpack_exports__resolveChain as resolveChain, __webpack_exports__resolveLtsBranches as resolveLtsBranches, __webpack_exports__summaryOf as summaryOf };
+export { __webpack_exports__DEFAULT_PLAN_FILE as DEFAULT_PLAN_FILE, __webpack_exports__candidatesOf as candidatesOf, __webpack_exports__main as main, __webpack_exports__plan as plan, __webpack_exports__resolveChain as resolveChain, __webpack_exports__summaryOf as summaryOf };

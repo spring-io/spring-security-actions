@@ -5,31 +5,6 @@ const oss = "spring-projects/spring-security";
 const commercial = "spring-projects/spring-security-commercial";
 const today = "2026-11-05";
 
-// what the Spring projects API says: 5.7.x to 6.5.x are commercial, 7.0.x to 7.2.x are OSS
-const generation = (name, ossEnd, commercialEnd, initialRelease) => ({
-  name,
-  initialReleaseDate: initialRelease,
-  ossSupportEndDate: ossEnd,
-  commercialSupportEndDate: commercialEnd,
-});
-const GENERATIONS = [
-  generation("5.7.x", "2022-11-01", "2027-12-31", "2022-05-31"),
-  generation("5.8.x", "2023-11-01", "2027-12-31", "2022-11-30"),
-  generation("6.4.x", "2026-01-01", "2027-12-31", "2024-11-30"),
-  generation("6.5.x", "2026-06-01", "2028-12-31", "2025-05-31"),
-  generation("7.0.x", "2027-06-30", "2029-06-30", "2025-11-30"),
-  generation("7.1.x", "2027-12-31", "2029-12-31", "2026-06-30"),
-  generation("7.2.x", "2028-06-30", "2030-06-30", "2026-11-30"),
-  generation("4.0.x", "2018-01-01", "2020-01-01", "2018-01-01"), // not supported any more
-];
-
-const fakeFetch =
-  (generations = GENERATIONS) =>
-  async () => ({
-    ok: true,
-    json: async () => ({ _embedded: { generations } }),
-  });
-
 const notFound = () => Object.assign(new Error("Not Found"), { status: 404 });
 
 /**
@@ -63,11 +38,14 @@ function fakeOctokit({
     rest: {
       issues: {
         listMilestones: ({ repo }) =>
-          milestones[repo].map(([title, number]) => ({
-            title,
-            number,
-            state: "open",
-          })),
+          milestones[repo].map(
+            ([title, number, description = "", state = "open"]) => ({
+              title,
+              number,
+              state,
+              description,
+            }),
+          ),
       },
       git: {
         listMatchingRefs: async ({ repo, ref }) =>
@@ -149,14 +127,28 @@ const LTS_BRANCHES = {
   "embargoed/lts/6.4.x": "6.4.21-SNAPSHOT",
   "embargoed/lts/6.5.x": "6.5.14-SNAPSHOT",
 };
+// the milestones of the generations: 7.2.x is where main is
+const OSS_GENERATIONS = [
+  ["7.0.x", 1],
+  ["7.1.x", 2],
+  ["7.2.x", 3, "Branch: main"],
+];
+const COMMERCIAL_GENERATIONS = [
+  ["5.7.x", 4],
+  ["5.8.x", 5],
+  ["6.4.x", 6],
+  ["6.5.x", 7],
+];
 const everything = (overrides = {}) =>
   fakeOctokit({
     ossMilestones: [
+      ...OSS_GENERATIONS,
       ["7.0.9", 434],
       ["7.1.3", 435],
       ["7.2.0", 436],
     ],
     commercialMilestones: [
+      ...COMMERCIAL_GENERATIONS,
       ["7.0.9", 95],
       ["7.1.3", 94],
       ["7.2.0", 93],
@@ -174,10 +166,7 @@ const everything = (overrides = {}) =>
     ...overrides,
   });
 const run = (tag, octokit = everything(), extra = {}) =>
-  plan(
-    { ...versions(tag), ...common, ...extra },
-    { octokit, fetch: fakeFetch() },
-  );
+  plan({ ...versions(tag), ...common, ...extra }, { octokit });
 
 describe("an OSS release", () => {
   it("is copied, merged forward through the OSS branches, and its branches are deleted", async () => {
@@ -459,7 +448,7 @@ describe("a long-term support release", () => {
 
   it("warns that neither repository has a milestone", async () => {
     const octokit = everything({
-      commercialMilestones: [],
+      commercialMilestones: COMMERCIAL_GENERATIONS,
       commercialTags: ["5.8.30"],
     });
     const { plan: result, notices } = await run("5.8.30", octokit);
@@ -474,18 +463,9 @@ describe("a long-term support release", () => {
   });
 });
 
-// What api.spring.io says for spring-session: 2021.2.x, 3.4.x and 3.5.x are long-term support,
-// 4.0.x and 4.1.x are OSS, and 4.2.x is main. The branch of 2021.2.x is embargoed/lts/2.7.x, at
-// 2021.2.9-SNAPSHOT, and the others are named after their generation.
-const SESSION_GENERATIONS = [
-  generation("4.2.x", "2027-12-31", "2028-12-31", "2026-11-30"),
-  generation("2021.2.x", "2023-06-30", "2029-06-30", "2022-05-31"),
-  generation("3.5.x", "2026-06-30", "2032-06-30", "2025-05-31"),
-  generation("4.0.x", "2026-12-31", "2027-12-31", "2025-11-30"),
-  generation("3.3.x", "2025-06-30", "2026-06-30", "2024-05-31"),
-  generation("3.4.x", "2025-12-31", "2026-12-31", "2024-11-30"),
-  generation("4.1.x", "2027-07-31", "2028-07-31", "2026-06-30"),
-];
+// Spring Session: 2021.2.x, 3.4.x and 3.5.x are long-term support, 4.0.x and 4.1.x are OSS, and 4.2.x is main.
+// The branch of 2021.2.x is embargoed/lts/2.7.x, at 2021.2.9-SNAPSHOT, and the others are named after their
+// generation.
 const SESSION_LTS = {
   "embargoed/lts/2.7.x": "2021.2.9-SNAPSHOT",
   "embargoed/lts/3.4.x": "3.4.11-SNAPSHOT",
@@ -494,9 +474,18 @@ const SESSION_LTS = {
 
 describe("a long-term support generation whose name is not the name of its branch (Spring Session)", () => {
   const session = (tag, branches = SESSION_LTS) => ({
-    fetch: fakeFetch(SESSION_GENERATIONS),
     octokit: fakeOctokit({
-      commercialMilestones: [[tag, 29]],
+      ossMilestones: [
+        ["4.0.x", 41],
+        ["4.1.x", 42],
+        ["4.2.x", 43, "Branch: main"],
+      ],
+      commercialMilestones: [
+        [tag, 29],
+        ["2021.2.x", 30, "Branch: 2.7.x"],
+        ["3.4.x", 31],
+        ["3.5.x", 32],
+      ],
       commercialTags: [tag],
       commercialBranches: branches,
     }),
@@ -538,35 +527,24 @@ describe("a long-term support generation whose name is not the name of its branc
     ]);
   });
 
-  it("prefers the branch that is named after the generation", async () => {
+  it("takes the branch that the milestone says, though a branch is named after the generation", async () => {
     const { plan: result } = await planFor("2021.2.9", {
       ...SESSION_LTS,
       "embargoed/lts/2021.2.x": "2021.2.9-SNAPSHOT",
     });
-    expect(result.merge.branches[0].branch).toBe("embargoed/lts/2021.2.x");
+    expect(result.merge.branches[0].branch).toBe("embargoed/lts/2.7.x");
   });
 
-  it("lists the branch of the generation as missing when no branch has its version", async () => {
-    const error = await planFor("2021.2.9", {
-      ...SESSION_LTS,
-      "embargoed/lts/2.7.x": "2.7.1-SNAPSHOT",
-    }).catch((e) => e);
+  const withoutBranch = Object.fromEntries(
+    Object.entries(SESSION_LTS).filter(([b]) => b !== "embargoed/lts/2.7.x"),
+  );
+
+  it("lists the branch that the milestone says as missing when no branch has the version", async () => {
+    const error = await planFor("2021.2.9", withoutBranch).catch((e) => e);
     expect(error.title).toBe("Branches missing");
     expect(error.message).toContain(
-      `${commercial} has no branch embargoed/lts/2021.2.x`,
+      `${commercial} has no branch embargoed/lts/2.7.x`,
     );
-  });
-
-  it("fails, naming them, when more than one branch has the version", async () => {
-    const error = await planFor("2021.2.9", {
-      ...SESSION_LTS,
-      "embargoed/lts/2.6.x": "2021.2.5-SNAPSHOT",
-    }).catch((e) => e);
-    expect(error.title).toBe("No branch for the generation");
-    expect(error.message).toContain(
-      "embargoed/lts/2.6.x (2021.2.5-SNAPSHOT) or embargoed/lts/2.7.x (2021.2.9-SNAPSHOT)",
-    );
-    expect(error.message).toContain("nothing was changed");
   });
 
   it("does not look at the OSS branches, which may be missing", async () => {
@@ -577,17 +555,6 @@ describe("a long-term support generation whose name is not the name of its branc
 });
 
 describe("the branch of the tag, when no generation is named after it", () => {
-  it("finds an OSS branch by its version, as main for a generation that the API does not list", async () => {
-    const listed = GENERATIONS.filter((g) => g.name !== "7.2.x");
-    const octokit = everything();
-    const { plan: result } = await plan(
-      { ...versions("7.2.0"), ...common },
-      { octokit, fetch: fakeFetch(listed) },
-    );
-    // 7.1.x is the newest the API lists, so its branch is main, which has 7.2.0-SNAPSHOT
-    expect(result.merge.branches.map((b) => b.branch)).toEqual(["main"]);
-  });
-
   it("fails for a generation that is not supported any more", async () => {
     const octokit = everything({
       commercialMilestones: [["4.0.5", 1]],
@@ -600,19 +567,60 @@ describe("the branch of the tag, when no generation is named after it", () => {
 });
 
 describe("candidatesOf", () => {
+  const generationMilestones = (list) =>
+    list.map(([title, , description = "", state = "open"]) => ({
+      title,
+      description,
+      state,
+      due_on: null,
+    }));
+  const milestones = {
+    oss: generationMilestones(OSS_GENERATIONS),
+    commercial: generationMilestones(COMMERCIAL_GENERATIONS),
+  };
+
   it("is the OSS branches, or the long-term support ones in embargoed/lts", () => {
-    expect(candidatesOf("oss", GENERATIONS, today)).toEqual([
+    expect(candidatesOf("oss", today, milestones)).toEqual([
       { generation: "7.0.x", branch: "7.0.x" },
       { generation: "7.1.x", branch: "7.1.x" },
       { generation: "7.2.x", branch: "main" },
     ]);
-    expect(
-      candidatesOf("lts", GENERATIONS, today).map((c) => c.branch),
-    ).toEqual([
-      "embargoed/lts/5.7.x",
-      "embargoed/lts/5.8.x",
-      "embargoed/lts/6.4.x",
-      "embargoed/lts/6.5.x",
+    expect(candidatesOf("lts", today, milestones).map((c) => c.branch)).toEqual(
+      [
+        "embargoed/lts/5.7.x",
+        "embargoed/lts/5.8.x",
+        "embargoed/lts/6.4.x",
+        "embargoed/lts/6.5.x",
+      ],
+    );
+  });
+
+  it("does not guess main, and fails without milestones, and takes the branch of a milestone", () => {
+    expect(() => candidatesOf("oss", today)).toThrow(
+      /milestone of a generation/,
+    );
+    const next = {
+      ...milestones,
+      oss: [
+        ...generationMilestones(OSS_GENERATIONS).map((m) => ({
+          ...m,
+          description: "",
+        })),
+        ...generationMilestones([["7.3.x", 9, "Branch: main"]]),
+      ],
+    };
+    expect(candidatesOf("oss", today, next)).toEqual([
+      { generation: "7.0.x", branch: "7.0.x" },
+      { generation: "7.1.x", branch: "7.1.x" },
+      { generation: "7.2.x", branch: "7.2.x" },
+      { generation: "7.3.x", branch: "main" },
+    ]);
+    const session = {
+      oss: [],
+      commercial: generationMilestones([["2021.2.x", 1, "Branch: 2.7.x"]]),
+    };
+    expect(candidatesOf("lts", today, session).map((c) => c.branch)).toEqual([
+      "embargoed/lts/2.7.x",
     ]);
   });
 });

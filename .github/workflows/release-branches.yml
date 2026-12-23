@@ -119,6 +119,7 @@ jobs:
       support-override: ${{ steps.release.outputs.support-override }}
       project: ${{ steps.repositories.outputs.project }}
       oss-repository: ${{ steps.repositories.outputs.oss-repository }}
+      commercial-repository: ${{ steps.repositories.outputs.commercial-repository }}
     steps:
       # With the branches of the remote: an active embargoed branch is compared with the frozen one.
       - name: Check out the pushed commit
@@ -226,14 +227,18 @@ jobs:
           description: "${{ format('OSS milestone: {0}', steps.release.outputs.milestone-url) }}"
           token: ${{ secrets.RELEASE_AUTOMATION_TOKEN }}
       # A frozen or active embargoed branch is for a generation that is still OSS when the release
-      # is made public (the date of its train). Once it is commercial, it has one embargoed/lts branch,
-      # and its due date must be inside commercial support. A due date outside of the support fails the
-      # run, so that we are notified, unless the milestone has a line `Support Override: <reason>`
-      # (the failure says so, and the reason is a warning of the run).
-      - name: Check that the due date is inside the support of the generation
+      # is made public (the date of its train). Once its OSS EOD has come (the milestone of the generation
+      # is closed), it is commercial, and has one embargoed/lts branch, whose due date must be before the
+      # commercial EOD. An EOD (or an EOL, which implies it) before the due date fails the run, so that we
+      # are notified, unless the milestone has a line `Support Override: <reason>` (the failure says so,
+      # and the reason is a warning of the run).
+      - name: Check that the EOD of the generation has not come by the due date
         if: steps.release.outputs.found == 'true' && steps.train-milestone.outputs.found != 'false' && (steps.train-milestone.outputs.due-date || steps.release.outputs.due-date) != ''
         uses: $/check-oss-support
         with:
+          oss-repository: ${{ steps.repositories.outputs.oss-repository }}
+          commercial-repository: ${{ steps.repositories.outputs.commercial-repository }}
+          token: ${{ secrets.RELEASE_AUTOMATION_TOKEN }}
           project: ${{ steps.repositories.outputs.project }}
           version: ${{ steps.release.outputs.release-version }}
           date: ${{ steps.train-milestone.outputs.due-date || steps.release.outputs.due-date }}
@@ -292,12 +297,15 @@ jobs:
           milestone: ${{ needs.plan.outputs.release-version }}
           token: ${{ secrets.RELEASE_AUTOMATION_TOKEN }}
       # That due date is when customers get the hotfix or the long-term support version, so it must be
-      # inside commercial support. It is only known now: the check of the plan job could not have it.
-      # Outside of it the run fails, unless the milestone has `Support Override: <reason>`.
-      - name: Check that the due date is inside commercial support
+      # before the commercial EOD. It is only known now: the check of the plan job could not have it.
+      # After it the run fails, unless the milestone has `Support Override: <reason>`.
+      - name: Check that the commercial EOD has not come by the due date
         if: env.KIND != 'frozen' && steps.align.outputs.due-date != ''
         uses: $/check-oss-support
         with:
+          oss-repository: ${{ needs.plan.outputs.oss-repository }}
+          commercial-repository: ${{ needs.plan.outputs.commercial-repository }}
+          token: ${{ secrets.RELEASE_AUTOMATION_TOKEN }}
           project: ${{ needs.plan.outputs.project }}
           version: ${{ needs.plan.outputs.release-version }}
           date: ${{ steps.align.outputs.due-date }}
@@ -305,11 +313,14 @@ jobs:
           kind: commercial
           override: ${{ needs.plan.outputs.support-override }}
       # A hotfix (7.0.9.1) implies the next release of OSS (7.0.10), due on the same date: the fixes of the
-      # hotfix ship in it, so it must still be inside OSS support. The hotfix does not build otherwise.
-      - name: Check that the release that the hotfix implies is inside OSS support
+      # hotfix ship in it, so its OSS EOD must not have come. The hotfix does not build otherwise.
+      - name: Check that the release that the hotfix implies is before the OSS EOD
         if: env.KIND == 'active' && steps.align.outputs.due-date != ''
         uses: $/check-oss-support
         with:
+          oss-repository: ${{ needs.plan.outputs.oss-repository }}
+          commercial-repository: ${{ needs.plan.outputs.commercial-repository }}
+          token: ${{ secrets.RELEASE_AUTOMATION_TOKEN }}
           project: ${{ needs.plan.outputs.project }}
           version: ${{ needs.plan.outputs.release-version }}
           date: ${{ steps.align.outputs.due-date }}

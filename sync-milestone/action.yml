@@ -42,10 +42,6 @@ inputs:
     description: "With `dispatch` false (the release workflow, after it joined): `true` if the join failed (the step `join-train`). The release is then not taken as joined: the milestone keeps `Release Train Requested:` and has the ERROR line of the reason (the join date of the train has passed)."
     required: false
     default: "false"
-  support-api-url:
-    description: "The Spring projects API that has the support dates of the generations (`ossSupportEndDate`, `commercialSupportEndDate`). The due date of a milestone must not be after the end date of its generation, unless the milestone has a `Support Override: <reason>` line."
-    required: false
-    default: "https://api.spring.io"
   dry-run:
     description: "`true` writes nothing and runs nothing: the summary says what would be done"
     required: false

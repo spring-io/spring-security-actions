@@ -1,0 +1,32 @@
+name: "sync-generations"
+description: "Keeps the milestones of the generations of a project (7.2.x) in step with their support: fills in the due date (the EOL) from the Spring projects API when there is none, closes (the EOD) the ones that are past their EOL, and moves the line Branch: main to the generation that main is"
+
+inputs:
+  repository:
+    description: "The repository (owner/repo) of the project, the OSS one or the commercial one (its name ends with -commercial). Both are synced."
+    required: true
+  project:
+    description: "The project in the Spring projects API, for example spring-security. The name of the OSS repository by default."
+    required: false
+  api-url:
+    description: "The Spring projects API."
+    required: false
+    default: "https://api.spring.io"
+  main:
+    description: "The generation that main is now, for example 7.3.x. Its OSS milestone is made if it is not there, with the line `Branch: main`, and no other OSS milestone keeps that line. Empty: the lines are left as they are."
+    required: false
+  dry-run:
+    description: "`true` writes nothing: the notices say what would be done."
+    required: false
+    default: "false"
+  token:
+    description: "A token that may write the milestones of the OSS and of the commercial repository (Issues: Read and write)."
+    required: true
+
+outputs:
+  changes:
+    description: "What was done (or would be, in a dry run), as JSON: a list of { repository, title, action }, where action is created, due-set, closed, branch-main-set or branch-main-removed."
+
+runs:
+  using: "node24"
+  main: "dist/index.js"

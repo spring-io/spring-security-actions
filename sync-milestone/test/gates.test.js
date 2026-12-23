@@ -14,57 +14,28 @@ const due = (date) => `${date}T00:00:00Z`;
 const FROZEN = "embargoed/frozen/7.0.x";
 const ACTIVE = "embargoed/active/7.0.x";
 
-// the generation 7.0.x: OSS support ends 2026-10-31, commercial support 2027-12-31
-const generations = {
-  _embedded: {
-    generations: [
-      {
-        name: "7.0.x",
-        ossSupportEndDate: "2026-10-31",
-        commercialSupportEndDate: "2027-12-31",
-      },
-      {
-        name: "5.8.x",
-        ossSupportEndDate: "2025-12-31",
-        commercialSupportEndDate: "2026-12-31",
-      },
-    ],
-  },
-};
-const fetch = async () => ({ ok: true, json: async () => generations });
-// OSS support has no end here, and commercial support ends 2027-12-31
-const commercialOnly = async () => ({
-  ok: true,
-  json: async () => ({
-    _embedded: {
-      generations: [
-        {
-          name: "7.0.x",
-          ossSupportEndDate: null,
-          commercialSupportEndDate: "2027-12-31",
-        },
-      ],
-    },
-  }),
-});
-const open = async () => ({
-  ok: true,
-  json: async () => ({
-    _embedded: {
-      generations: [
-        {
-          name: "7.0.x",
-          ossSupportEndDate: null,
-          commercialSupportEndDate: null,
-        },
-        {
-          name: "5.8.x",
-          ossSupportEndDate: null,
-          commercialSupportEndDate: null,
-        },
-      ],
-    },
-  }),
+// the milestones of the generation 7.0.x: its OSS EOL is 2026-10-31, and its commercial EOL 2027-12-31
+const support = { oss: "2026-10-31", commercial: "2027-12-31" };
+// no EOL
+const noEnd = { oss: null, commercial: null };
+// no OSS EOL here, and the commercial EOL is 2027-12-31
+const commercialOnly = { oss: null, commercial: "2027-12-31" };
+/** The milestones 7.0.x of the OSS and of the commercial repository: { oss, commercial } are their due dates. */
+const generationOf = ({ oss, commercial, ossState = "open" }) => ({
+  [OSS]: [
+    milestone(OSS, "7.0.x", {
+      due_on: oss ? due(oss) : null,
+      state: ossState,
+    }),
+  ],
+  [HOST]:
+    commercial === undefined
+      ? []
+      : [
+          milestone(HOST, "7.0.x", {
+            due_on: commercial ? due(commercial) : null,
+          }),
+        ],
 });
 
 /** OSS 7.0.9 (due 2026-11-19), its commercial copy, the hotfix 7.0.9.1 and the tracker 7.0.10. */
@@ -75,6 +46,7 @@ function world({
   ossNext,
   mirrorDescription = "",
   ossDescription = "",
+  generation,
 } = {}) {
   const oss = milestone(OSS, "7.0.9", {
     due_on: ossDue ? due(ossDue) : null,
@@ -86,10 +58,13 @@ function world({
   const next = ossNext
     ? milestone(OSS, "7.0.10", { due_on: due(ossNext) })
     : undefined;
+  const generations = generation
+    ? generationOf(generation)
+    : { [OSS]: [], [HOST]: [] };
   const github = fakeGitHub({
     milestones: {
-      [OSS]: [oss, ...(next ? [next] : [])],
-      [HOST]: [mirror, fix, tracker],
+      [OSS]: [oss, ...(next ? [next] : []), ...generations[OSS]],
+      [HOST]: [mirror, fix, tracker, ...generations[HOST]],
     },
     branches,
     versions: { [FROZEN]: "7.0.9-SNAPSHOT", [ACTIVE]: "7.0.9-SNAPSHOT" },
@@ -162,27 +137,31 @@ describe("the join date of the train", () => {
   });
 });
 
-describe("the support timeline", () => {
-  it("fails an OSS due date after the end of OSS support, and does not join", async () => {
-    const { github, oss, sync } = world({ ossDue: "2026-11-19" });
-    const { errors } = await sync({}, { fetch });
+describe("the EOL and the EOD of the generation", () => {
+  it("fails an OSS due date after the OSS EOL (which implies the EOD), and does not join", async () => {
+    const { github, oss, sync } = world({
+      ossDue: "2026-11-19",
+      generation: support,
+    });
+    const { errors } = await sync({}, { support: true });
     const line =
-      "ERROR: OSS support of 7.0.x ended on 2026-10-31, before the due date 2026-11-19. Add 'Support Override: <reason>' to join anyway";
+      "ERROR: OSS EOL of 7.0.x is 2026-10-31, and its EOD comes with it, before the due date 2026-11-19. Add 'Support Override: <reason>' to join anyway";
     expect(oss.description).toBe(
       `Release Train Requested: 2026.11.19\n${line}`,
     );
-    // the hotfix is blocked too, as the release that it implies is after the end of OSS support
+    // the hotfix is blocked too, as the release that it implies is after the OSS EOL
     expect(errors.map((e) => e.text)).toContain(line);
     expect(github.dispatches).toEqual([]);
   });
 
-  it("passes on the last day of support", async () => {
+  it("passes on the last day before the EOL (the EOL itself)", async () => {
     const { oss, sync } = world({
       ossDue: "2026-10-31",
       branches: ["release/7.0.9"],
       trains: { "2026.10.31": trainYaml({ availability: "2026-11-19" }) },
+      generation: support,
     });
-    const { errors } = await sync({}, { fetch });
+    const { errors } = await sync({}, { support: true });
     expect(errors).toEqual([]);
     expect(oss.description).toBe("Release Train Requested: 2026.10.31");
   });
@@ -191,8 +170,9 @@ describe("the support timeline", () => {
     const { github, oss, sync } = world({
       branches: ["release/7.0.9"],
       ossDescription: "Support Override: the board agreed",
+      generation: support,
     });
-    const { errors, actions } = await sync({}, { fetch });
+    const { errors, actions } = await sync({}, { support: true });
     expect(errors).toEqual([]);
     expect(oss.description).toBe(
       "Release Train Requested: 2026.11.19\nSupport Override: the board agreed",
@@ -202,11 +182,11 @@ describe("the support timeline", () => {
   });
 
   it("has no end date: no error", async () => {
-    const { sync } = world();
-    expect((await sync({}, { fetch: open })).errors).toEqual([]);
+    const { sync } = world({ generation: noEnd });
+    expect((await sync({}, { support: true })).errors).toEqual([]);
   });
 
-  it("checks the hotfix against commercial support", async () => {
+  it("checks the hotfix against the commercial EOL", async () => {
     // the hotfix is due on the commercial general availability, 2028-01-14
     const { fix, sync } = world({
       trains: {
@@ -215,13 +195,14 @@ describe("the support timeline", () => {
           join: "2026-11-05",
         }),
       },
+      generation: commercialOnly,
     });
     const { errors } = await sync(
       {},
-      { fetch: commercialOnly, today: () => "2026-11-01" },
+      { support: true, today: () => "2026-11-01" },
     );
     const line =
-      "ERROR: Commercial support of 7.0.x ended on 2027-12-31, before the due date 2028-01-14. Add 'Support Override: <reason>' to join anyway";
+      "ERROR: Commercial EOL of 7.0.x is 2027-12-31, and its EOD comes with it, before the due date 2028-01-14. Add 'Support Override: <reason>' to join anyway";
     expect(fix.description).toMatch(/^Release Train Requested: 2026\.11\.19\n/);
     expect(fix.description).toContain(line);
     expect(errors.map((e) => `${e.title}: ${e.text}`)).toContain(
@@ -229,34 +210,52 @@ describe("the support timeline", () => {
     );
   });
 
-  it("is not checked without a way to read the API", async () => {
+  it("fails when the milestone of the generation is closed (the OSS EOD), even with a later EOL", async () => {
+    const { oss, sync } = world({
+      generation: {
+        oss: "2027-01-31",
+        commercial: "2027-12-31",
+        ossState: "closed",
+      },
+    });
+    const { errors } = await sync({}, { support: true });
+    const line =
+      "ERROR: OSS EOD of 7.0.x: the milestone 7.0.x of spring-projects/spring-security is closed. Add 'Support Override: <reason>' to join anyway";
+    expect(oss.description).toContain(line);
+    expect(errors.map((e) => e.text)).toContain(line);
+  });
+
+  it("takes an OSS generation with no commercial milestone as having no commercial EOD to check", async () => {
+    // the hotfix is due 2028-01-14, and the commercial repository has no milestone 7.0.x: it is OSS
+    const { fix, sync } = world({
+      trains: {
+        "2026.11.19": trainYaml({
+          availability: "2028-01-14",
+          join: "2026-11-05",
+        }),
+      },
+      generation: { oss: "2030-12-31" },
+    });
+    const { errors } = await sync({}, { support: true });
+    expect(fix.description).not.toMatch(/ERROR: Commercial EO/);
+    expect(errors.map((e) => e.text).join()).not.toContain("Commercial EO");
+  });
+
+  it("is not checked unless the run asks for it", async () => {
     const { sync } = world();
     expect((await sync()).errors).toEqual([]);
   });
 });
 
 describe("the release that a hotfix implies", () => {
-  // OSS support of 7.0.x ends 2026-12-01: the hotfix is due 2026-12-17, and so is 7.0.10
-  const endsEarly = async () => ({
-    ok: true,
-    json: async () => ({
-      _embedded: {
-        generations: [
-          {
-            name: "7.0.x",
-            ossSupportEndDate: "2026-12-01",
-            commercialSupportEndDate: "2027-12-31",
-          },
-        ],
-      },
-    }),
-  });
+  // the OSS EOL of 7.0.x is 2026-12-01: the hotfix is due 2026-12-17, and so is 7.0.10
+  const endsEarly = { oss: "2026-12-01", commercial: "2027-12-31" };
   const line =
-    "ERROR: OSS support of 7.0.x ended on 2026-12-01, before 7.0.10 (2026-12-17), the next release that 7.0.9.1 implies. Add 'Support Override: <reason>' to join anyway";
+    "ERROR: OSS EOL of 7.0.x is 2026-12-01, and its EOD comes with it, before 7.0.10 (2026-12-17), the next release that 7.0.9.1 implies. Add 'Support Override: <reason>' to join anyway";
 
   it("blocks the hotfix, which keeps its request, and marks nothing for the next release", async () => {
-    const { github, fix, tracker, sync } = world();
-    const { errors } = await sync({}, { fetch: endsEarly });
+    const { github, fix, tracker, sync } = world({ generation: endsEarly });
+    const { errors } = await sync({}, { support: true });
     expect(fix.description).toBe(
       `Release Train Requested: 2026.11.19\n${line}`,
     );
@@ -270,9 +269,12 @@ describe("the release that a hotfix implies", () => {
   });
 
   it("is lifted by a Support Override on the hotfix", async () => {
-    const { fix, tracker, sync } = world({ trains: joinedTrains });
+    const { fix, tracker, sync } = world({
+      trains: joinedTrains,
+      generation: endsEarly,
+    });
     fix.description = "Support Override: the board agreed";
-    const { errors } = await sync({}, { fetch: endsEarly });
+    const { errors } = await sync({}, { support: true });
     expect(errors).toEqual([]);
     expect(fix.description).toBe(
       "Release Train: 2026.11.19\nSupport Override: the board agreed",
@@ -284,32 +286,20 @@ describe("the release that a hotfix implies", () => {
     const { fix, sync } = world({
       trains: joinedTrains,
       branches: ["release/7.0.9"],
+      generation: endsEarly,
     });
     const { errors } = await sync(
       { dispatch: false, fromTrain: true, hotfixNoChanges: true },
-      { fetch: endsEarly },
+      { support: true },
     );
     expect(errors).toEqual([]);
     expect(fix.description).toMatch(/^Hotfix: no changes/);
   });
 
-  it("passes when the release that it implies is on the last day of OSS support", async () => {
-    const lastDay = async () => ({
-      ok: true,
-      json: async () => ({
-        _embedded: {
-          generations: [
-            {
-              name: "7.0.x",
-              ossSupportEndDate: "2026-12-17",
-              commercialSupportEndDate: "2027-12-31",
-            },
-          ],
-        },
-      }),
-    });
-    const { sync } = world({ trains: joinedTrains });
-    expect((await sync({}, { fetch: lastDay })).errors).toEqual([]);
+  it("passes when the release that it implies is on the OSS EOL itself", async () => {
+    const lastDay = { oss: "2026-12-17", commercial: "2027-12-31" };
+    const { sync } = world({ trains: joinedTrains, generation: lastDay });
+    expect((await sync({}, { support: true })).errors).toEqual([]);
   });
 });
 
@@ -483,7 +473,13 @@ describe("a long-term support milestone", () => {
   function lts({ description, trains }) {
     const found = milestone(HOST, "5.8.30", { description });
     const github = fakeGitHub({
-      milestones: { [OSS]: [], [HOST]: [found] },
+      milestones: {
+        [OSS]: [],
+        [HOST]: [
+          found,
+          milestone(HOST, "5.8.x", { due_on: due("2026-12-31") }),
+        ],
+      },
       branches: ["release/5.8.30"],
       versions: { "embargoed/lts/5.8.x": "5.8.30-SNAPSHOT" },
       trains,
@@ -526,14 +522,14 @@ describe("a long-term support milestone", () => {
     expect(github.dispatches).toEqual([]);
   });
 
-  it("fails when commercial support ends before the due date", async () => {
+  it("fails when the commercial EOL is before the due date", async () => {
     const { found, sync } = lts({
       description: "Release Train Requested: 2026.12.17",
       trains: { "2026.12.17": trainYaml({ availability: "2027-01-14" }) },
     });
-    const { errors } = await sync({ fetch });
+    const { errors } = await sync({ support: true });
     expect(found.description).toBe(
-      "Release Train Requested: 2026.12.17\nERROR: Commercial support of 5.8.x ended on 2026-12-31, before the due date 2027-01-14. Add 'Support Override: <reason>' to join anyway",
+      "Release Train Requested: 2026.12.17\nERROR: Commercial EOL of 5.8.x is 2026-12-31, and its EOD comes with it, before the due date 2027-01-14. Add 'Support Override: <reason>' to join anyway",
     );
     expect(errors).toHaveLength(1);
   });
@@ -635,8 +631,8 @@ describe("a hotfix of a release that cannot join", () => {
     "ERROR: 7.0.9 cannot join Release Train 2026.11.19 (its milestone says why), so its hotfix 7.0.9.1 cannot join it either";
 
   it("fails too, with a hotfix that has a branch", async () => {
-    const { fix, sync } = world();
-    const { errors } = await sync({}, { fetch });
+    const { fix, sync } = world({ generation: support });
+    const { errors } = await sync({}, { support: true });
     expect(fix.description).toMatch(/^Release Train Requested: 2026\.11\.19\n/);
     expect(fix.description).toContain(line);
     expect(errors.map((e) => `${e.title}: ${e.text}`)).toContain(
@@ -645,8 +641,11 @@ describe("a hotfix of a release that cannot join", () => {
   });
 
   it("fails too, with a hotfix that has no branch yet", async () => {
-    const { fix, sync } = world({ branches: ["release/7.0.9"] });
-    const { errors } = await sync({}, { fetch });
+    const { fix, sync } = world({
+      branches: ["release/7.0.9"],
+      generation: support,
+    });
+    const { errors } = await sync({}, { support: true });
     expect(fix.description).toBe(
       `Release Train Requested: 2026.11.19\n${line}`,
     );
@@ -654,8 +653,11 @@ describe("a hotfix of a release that cannot join", () => {
   });
 
   it("is not an error when the release can join", async () => {
-    const { fix, sync } = world({ branches: ["release/7.0.9"] });
-    const { errors } = await sync({}, { fetch: open });
+    const { fix, sync } = world({
+      branches: ["release/7.0.9"],
+      generation: noEnd,
+    });
+    const { errors } = await sync({}, { support: true });
     expect(errors).toEqual([]);
     expect(fix.description).not.toMatch(/ERROR/);
   });
@@ -728,16 +730,12 @@ describe("a generation that is long-term support now", () => {
   });
 });
 
-describe("a pre-release of a generation that the API does not list yet", () => {
-  it("has no support dates to check: no error for a milestone", async () => {
+describe("a pre-release of a generation that has no milestone yet", () => {
+  it("has no EOL or EOD to check: no error for a milestone", async () => {
     const m1 = milestone(OSS, "7.0.9-M1", { due_on: due("2026-11-19") });
     const github = fakeGitHub({
       milestones: { [OSS]: [m1], [HOST]: [] },
       trains: { "2026.11.19": trainYaml({ availability: "2026-12-17" }) },
-    });
-    const none = async () => ({
-      ok: true,
-      json: async () => ({ _embedded: { generations: [] } }),
     });
     const { errors } = await syncMilestone(
       {
@@ -747,21 +745,17 @@ describe("a pre-release of a generation that the API does not list yet", () => {
         trainRepository: TRAINS,
         rebuild: false,
       },
-      { octokit: github, fetch: none, today: () => "2026-11-01" },
+      { octokit: github, support: true, today: () => "2026-11-01" },
     );
     expect(errors).toEqual([]);
     expect(m1.description).toBe("Release Train Requested: 2026.11.19");
   });
 
-  it("still fails for a version of a generation that the API does not list", async () => {
+  it("still fails for a version of a generation that has no milestone", async () => {
     const m = milestone(OSS, "7.0.9", { due_on: due("2026-11-19") });
     const github = fakeGitHub({
       milestones: { [OSS]: [m], [HOST]: [] },
       trains: { "2026.11.19": trainYaml({ availability: "2026-12-17" }) },
-    });
-    const none = async () => ({
-      ok: true,
-      json: async () => ({ _embedded: { generations: [] } }),
     });
     const { errors } = await syncMilestone(
       {
@@ -771,10 +765,10 @@ describe("a pre-release of a generation that the API does not list yet", () => {
         trainRepository: TRAINS,
         rebuild: false,
       },
-      { octokit: github, fetch: none, today: () => "2026-11-01" },
+      { octokit: github, support: true, today: () => "2026-11-01" },
     );
     expect(errors.map((e) => e.text).join()).toContain(
-      "has no generation 7.0.x",
+      "has no milestone 7.0.x",
     );
   });
 });
