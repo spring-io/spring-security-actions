@@ -31335,7 +31335,7 @@ function exportVariable(name, val) {
  * ```
  */
 function core_setSecret(secret) {
-    issueCommand('add-mask', {}, secret);
+    command_issueCommand('add-mask', {}, secret);
 }
 /**
  * Prepends inputPath to the PATH (for this action and future actions)
@@ -31594,83 +31594,60 @@ function parseBoolean(name, value, fallback) {
   throw new Error(`The input ${name} must be true or false, not "${value}"`);
 }
 
-;// CONCATENATED MODULE: ./src/overrides.js
-// The overrides of the suffix of a snapshot: which project, or which version of it, gets
-// -SNAPSHOT or -INTERNAL-SNAPSHOT whatever the workflow asks for.
-//
-//   spring-framework=-SNAPSHOT            every version of the project
-//   spring-data-bom@2025.1.x=-SNAPSHOT    the versions of a generation of it
-//   spring-framework@7.0.10.1=-INTERNAL-SNAPSHOT   one version of it (a hotfix too)
-//
-// One rule per line, or separated by commas. The version is the one of the project as the
-// train lists it, and not the name of the train.
-
-const SUFFIXES = ["-SNAPSHOT", "-INTERNAL-SNAPSHOT"];
-const VERSION = /^\d+\.\d+\.\d+(?:\.\d+)?$/;
-const GENERATION = /^\d+\.\d+\.x$/;
+;// CONCATENATED MODULE: ./src/maven.js
+// Asking a Maven repository whether a version of an artifact is there.
 
 /**
- * Reads the rules. Throws, with the rule in the message, for one that cannot be read, one
- * with a suffix that is not a snapshot, one for a project that the train does not have, and
- * two rules for the same project and version.
- *
- * Returns [{ rule, project, version, suffix }], version is null for a whole project.
+ * The address of the metadata of a version: a directory of a snapshot version has a
+ * maven-metadata.xml, as the directory of a release does not need one to be listed.
  */
-function parseOverrides(text, releaseVersions) {
-  const seen = new Set();
-  const overrides = [];
-  for (const rule of (text ?? "")
-    .split(/[\n,]/)
-    .map((line) => line.trim())
-    .filter(Boolean)) {
-    const match = /^([^@=\s]+)(?:@([^=\s]+))?=(\S+)$/.exec(rule);
-    if (!match) {
-      throw new Error(
-        `Cannot read the snapshot suffix override "${rule}": expected <project>=<suffix> or <project>@<version>=<suffix>`,
-      );
-    }
-    const [, project, version = null, suffix] = match;
-    if (!SUFFIXES.includes(suffix)) {
-      throw new Error(
-        `The snapshot suffix override "${rule}" has the suffix ${suffix}: it must be ${SUFFIXES.join(" or ")}`,
-      );
-    }
-    if (
-      version !== null &&
-      !VERSION.test(version) &&
-      !GENERATION.test(version)
-    ) {
-      throw new Error(
-        `The snapshot suffix override "${rule}" has the version ${version}: expected one version (7.0.10 or 7.0.10.1) or a generation (7.0.x)`,
-      );
-    }
-    if (releaseVersions && !Object.hasOwn(releaseVersions, project)) {
-      throw new Error(
-        `The snapshot suffix override "${rule}" is for ${project}, which is not a project of the train`,
-      );
-    }
-    const key = `${project}@${version ?? ""}`;
-    if (seen.has(key)) {
-      throw new Error(
-        `The snapshot suffix override for ${version ? `${project}@${version}` : project} is given twice`,
-      );
-    }
-    seen.add(key);
-    overrides.push({ rule, project, version, suffix });
-  }
-  return overrides;
+function metadataUrl(repositoryUrl, { group, artifact }, version) {
+  const base = repositoryUrl.replace(/\/+$/, "");
+  return `${base}/${group.replaceAll(".", "/")}/${artifact}/${version}/maven-metadata.xml`;
 }
 
 /**
- * The most specific rule for a version of a project: the version itself, then its
- * generation, then the whole project. Undefined if there is none.
+ * Whether the repository has the version of the artifact: true for a 200, false for a 404.
+ * Anything else (401, 403, 5xx, no answer) cannot tell, and throws, with the address and
+ * the status, and never the credentials. The answers are kept per address in `cache`.
  */
-function findOverride(overrides, project, version, generation) {
-  const of = overrides.filter((o) => o.project === project);
-  return (
-    of.find((o) => o.version === version) ??
-    of.find((o) => o.version === generation) ??
-    of.find((o) => o.version === null)
+async function versionExists(
+  {
+    url: repositoryUrl,
+    username = "",
+    password = "",
+    fetch = globalThis.fetch,
+  },
+  coordinates,
+  version,
+  cache = new Map(),
+) {
+  const url = metadataUrl(repositoryUrl, coordinates, version);
+  if (!cache.has(url)) {
+    cache.set(url, ask(url, { username, password, fetch }));
+  }
+  return cache.get(url);
+}
+
+async function ask(url, { username, password, fetch }) {
+  const headers = {};
+  if (username || password) {
+    headers.Authorization = `Basic ${Buffer.from(`${username}:${password}`).toString("base64")}`;
+  }
+  let response;
+  try {
+    response = await fetch(url, { headers, method: "GET" });
+  } catch (error) {
+    throw new Error(`Cannot ask ${url}: ${error.message}`);
+  }
+  if (response.status === 200) {
+    return true;
+  }
+  if (response.status === 404) {
+    return false;
+  }
+  throw new Error(
+    `Cannot tell if ${url} exists: the repository answered ${response.status}`,
   );
 }
 
@@ -31727,7 +31704,7 @@ async function execute(action) {
 // release automation relies on, one version on one line.
 
 const SECTION = /^\s*\[([^\]]+)\]\s*$/;
-const toml_VERSION = /^([A-Za-z0-9_.-]+)(\s*=\s*)"([^"]*)"(\s*)$/;
+const VERSION = /^([A-Za-z0-9_.-]+)(\s*=\s*)"([^"]*)"(\s*)$/;
 
 /**
  * The versions of the [versions] section, as a Map from the name to the value, in the
@@ -31742,12 +31719,50 @@ function readVersions(text) {
       inVersions = section[1].trim() === "versions";
       continue;
     }
-    const version = inVersions ? toml_VERSION.exec(line) : null;
+    const version = inVersions ? VERSION.exec(line) : null;
     if (version) {
       versions.set(version[1], version[3]);
     }
   }
   return versions;
+}
+
+const LIBRARY = /^[A-Za-z0-9_.-]+\s*=\s*\{(.*)\}\s*(?:#.*)?$/;
+const VERSION_REF = /\bversion\.ref\s*=\s*"([^"]+)"/;
+const MODULE = /\bmodule\s*=\s*"([^":\s]+):([^":\s]+)"/;
+const GROUP = /\bgroup\s*=\s*"([^"]+)"/;
+const NAME = /\bname\s*=\s*"([^"]+)"/;
+
+/**
+ * The libraries of the [libraries] section that take their version from a version of the
+ * catalog (`version.ref`), as a Map from the name of that version to the coordinates of the
+ * first of them: { group, artifact }. Only the inline form on one line is read, with
+ * `module = "group:artifact"` or `group = "..."` and `name = "..."`.
+ */
+function readLibraries(text) {
+  const libraries = new Map();
+  let inLibraries = false;
+  for (const line of text.split(/\r?\n/)) {
+    const section = SECTION.exec(line);
+    if (section) {
+      inLibraries = section[1].trim() === "libraries";
+      continue;
+    }
+    const library = inLibraries ? LIBRARY.exec(line.trim()) : null;
+    const ref = library ? VERSION_REF.exec(library[1]) : null;
+    if (!ref || libraries.has(ref[1])) {
+      continue;
+    }
+    const module = MODULE.exec(library[1]);
+    const group = GROUP.exec(library[1]);
+    const name = NAME.exec(library[1]);
+    if (module) {
+      libraries.set(ref[1], { group: module[1], artifact: module[2] });
+    } else if (group && name) {
+      libraries.set(ref[1], { group: group[1], artifact: name[1] });
+    }
+  }
+  return libraries;
 }
 
 /**
@@ -31770,7 +31785,7 @@ function setVersion(text, name, value) {
       inVersions = section[1].trim() === "versions";
       continue;
     }
-    const version = inVersions ? toml_VERSION.exec(lines[i]) : null;
+    const version = inVersions ? VERSION.exec(lines[i]) : null;
     if (version && version[1] === name) {
       lines[i] = `${version[1]}${version[2]}"${value}"${version[4]}`;
       return lines.join("");
@@ -31911,9 +31926,11 @@ const generationOrNull = (version) => {
  * - a suffix is added: hotfixSuffix to a hotfix, suffix to the others (-INTERNAL-SNAPSHOT
  *   for example). A milestone or a release candidate is dropped first, a snapshot never
  *   carries one: the snapshot of 7.1.0-RC1 is 7.1.0-SNAPSHOT.
- * - the suffix of a project, or of a version of it, can be overridden (overrides, from
- *   parseOverrides): the rule for the version chosen, else for its generation, else for the
- *   project, whether it is a hotfix or not.
+ * - if the suffix is -INTERNAL-SNAPSHOT and a snapshot repository is given, the repository is
+ *   asked whether it has that version of the library (the first library of the catalog that
+ *   takes its version from this one gives the group and the artifact). It has: the internal
+ *   snapshot. It has not (404): -SNAPSHOT. It cannot say: the run fails. A catalog that has
+ *   either snapshot already is left alone, without asking.
  * - if the catalog has that version already (with the suffix), it is updated already, and
  *   left alone, and so it is if it has the version of the train itself and a suffix is
  *   asked for. If the catalog has a newer version than the train, it fails.
@@ -31921,7 +31938,7 @@ const generationOrNull = (version) => {
  * It returns the versions to change as an object from the name to the new version, and the
  * lines to log, what it did for every version of the train.
  */
-function mapVersions({
+async function mapVersions({
   releaseVersions,
   train,
   versions,
@@ -31929,7 +31946,8 @@ function mapVersions({
   requireJoined = true,
   suffix = "",
   hotfixSuffix = "",
-  overrides = [],
+  libraries = new Map(),
+  snapshotRepository,
 }) {
   if (requireJoined && !train) {
     throw new Error(
@@ -31938,6 +31956,7 @@ function mapVersions({
   }
   const changes = {};
   const log = [];
+  const cache = new Map();
   for (const [name, current] of versions) {
     if (!Object.hasOwn(releaseVersions, name)) {
       continue; // not a project of the train
@@ -31978,9 +31997,37 @@ function mapVersions({
         `${name} is ${current}, which is newer than the ${chosen} of the train`,
       );
     }
-    const override = findOverride(overrides, name, chosen, `${generation}.x`);
-    const added = override ? override.suffix : hotfix ? hotfixSuffix : suffix;
-    const version = added ? withoutQualifier(chosen) + added : chosen;
+    const added = hotfix ? hotfixSuffix : suffix;
+    let version = added ? withoutQualifier(chosen) + added : chosen;
+    let reason = "";
+    if (
+      added === "-INTERNAL-SNAPSHOT" &&
+      snapshotRepository?.url &&
+      order !== 0
+    ) {
+      const plain = `${withoutQualifier(chosen)}-SNAPSHOT`;
+      if (current !== version && current !== plain) {
+        const coordinates = libraries.get(name);
+        if (!coordinates) {
+          throw new Error(
+            `${name} ${current}: no library of the version catalog takes its version from ${name} (version.ref = "${name}"), so there is no group and artifact to look for ${version} with`,
+          );
+        }
+        if (
+          !(await versionExists(
+            snapshotRepository,
+            coordinates,
+            version,
+            cache,
+          ))
+        ) {
+          reason = ` (${version} is not in the repository, ${coordinates.group}:${coordinates.artifact})`;
+          version = plain;
+        }
+      } else if (current === plain) {
+        version = plain;
+      }
+    }
     if (version === current) {
       log.push(`${name} ${current}: already ${version}, left alone`);
       continue;
@@ -31994,9 +32041,7 @@ function mapVersions({
       continue;
     }
     changes[name] = version;
-    log.push(
-      `${name} ${current}: to ${version}${override ? ` (override ${override.rule})` : ""}`,
-    );
+    log.push(`${name} ${current}: to ${version}${reason}`);
   }
   return { changes, log };
 }
@@ -32038,10 +32083,24 @@ async function main() {
   if (!external_node_fs_namespaceObject.existsSync(tomlPath)) {
     throw new Error(`The version catalog does not exist: ${tomlPath}`);
   }
-  const { changes, log } = mapVersions({
+  const catalog = external_node_fs_namespaceObject.readFileSync(tomlPath, "utf8");
+  const repositoryUrl = getInput("snapshot-repository-url").trim();
+  const password = getInput("snapshot-repository-password");
+  if (password) {
+    core_setSecret(password);
+  }
+  const { changes, log } = await mapVersions({
     releaseVersions,
     train,
-    versions: readVersions(external_node_fs_namespaceObject.readFileSync(tomlPath, "utf8")),
+    versions: readVersions(catalog),
+    libraries: readLibraries(catalog),
+    snapshotRepository: repositoryUrl
+      ? {
+          url: repositoryUrl,
+          username: getInput("snapshot-repository-username"),
+          password,
+        }
+      : undefined,
     preferHotfix: parseBoolean(
       "prefer-hotfix",
       getInput("prefer-hotfix"),
@@ -32054,10 +32113,6 @@ async function main() {
     ),
     suffix: getInput("suffix"),
     hotfixSuffix: getInput("hotfix-suffix"),
-    overrides: parseOverrides(
-      getInput("snapshot-suffix-overrides"),
-      releaseVersions,
-    ),
   });
   log.forEach((line) => info(line));
   info(`${Object.keys(changes).length} versions to change`);

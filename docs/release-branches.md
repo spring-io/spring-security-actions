@@ -147,9 +147,10 @@ jobs:
     with:
       runs-on: ${{ vars.UBUNTU_RUNS_ON }}
       release-train-repository: ${{ vars.RELEASE_TRAIN_REPOSITORY }}
-      snapshot-suffix-overrides: ${{ vars.SNAPSHOT_SUFFIX_OVERRIDES }}
     secrets:
       RELEASE_AUTOMATION_TOKEN: ${{ secrets.RELEASE_AUTOMATION_TOKEN }}
+      SNAPSHOT_REPOSITORY_USERNAME: ${{ secrets.COMMERCIAL_ARTIFACTORY_USERNAME }}
+      SNAPSHOT_REPOSITORY_PASSWORD: ${{ secrets.COMMERCIAL_ARTIFACTORY_PASSWORD }}
 ```
 
 | Input or secret | What it is |
@@ -157,6 +158,7 @@ jobs:
 | `runs-on` (input) | The runner of the jobs, a label. `ubuntu-latest` if it is not given, or empty. A private or internal repository should give the label of the runners of its organization (`ubuntu22-2-8`, in the runner group `spring-enterprise-builds`, for the commercial repositories, which keep it in the variable `UBUNTU_RUNS_ON`): GitHub-hosted runners are billed to the account, and GitHub refuses the jobs ("The job was not started because recent account payments have failed or your spending limit needs to be increased") if it cannot pay. |
 | `release-train-repository` (input) | The release train repository, `owner/repo`. `spring-io/release-train` if it is not given, or empty. |
 | `RELEASE_AUTOMATION_TOKEN` (secret) | The token below. A reusable workflow gets only the secrets that its caller gives it. |
+| `SNAPSHOT_REPOSITORY_USERNAME`, `SNAPSHOT_REPOSITORY_PASSWORD` (secrets) | Optional. The credentials of the commercial snapshot repository (usw1), which the workflow finds with `compute-artifact-repository`. Without them it asks anonymously, which usw1 refuses (401), and the run fails. The commercial repository gives them from its organization secrets `COMMERCIAL_ARTIFACTORY_USERNAME` and `COMMERCIAL_ARTIFACTORY_PASSWORD`. |
 
 `<ref>` is a tag or a commit of this repository. Pin a commit, as for any action that has access to a token. The workflow calls the actions of this repository with `$/`, which is this repository at the commit that is running, so a caller that pins a commit of the workflow gets exactly the actions of that commit. `$/` needs a runner of version 2.336.0 or newer.
 
@@ -164,12 +166,12 @@ The workflow runs from the pushed branch, so the workflow of the project must be
 
 ## The secret, the variable, and the tokens
 
-The caller needs one secret and one variable, which are settings of the **commercial repository**:
+The caller needs one secret, and may set variables and the secrets of the snapshot repository, which are settings of the **commercial repository**:
 
 | Name | Kind | What it is |
 |---|---|---|
 | `RELEASE_AUTOMATION_TOKEN` | secret | A token that can read the release train repository, run the workflow `Release Train - Join` of the commercial repository (Actions: Read and write), create issues in the OSS repository, read the milestones and create issues in the commercial repository (for a hotfix), and push to the commercial repository. See below. |
-| `SNAPSHOT_SUFFIX_OVERRIDES` | variable | Optional. Which snapshots of the dependencies are `-SNAPSHOT` or `-INTERNAL-SNAPSHOT` instead of what the kind of the release gives. The caller gives it as the input `snapshot-suffix-overrides`. One rule per line: `<project>=<suffix>` for every version of a project, or `<project>@<version>=<suffix>` for a version of the project in the release train (`7.0.10.1`, a hotfix too) or for its generation (`7.0.x`). The most specific rule wins. A rule that cannot be read, or for a project that is not in the train, fails the run. See `map-train-versions`. |
+| `SNAPSHOT_REPOSITORY_USERNAME`, `SNAPSHOT_REPOSITORY_PASSWORD` | secrets | The credentials of the commercial snapshot repository (usw1). The snapshot branch of a frozen or an active branch takes an internal snapshot of each dependency **if that repository has it** (`-INTERNAL-SNAPSHOT` is only there, and OSS does not publish one for every version), else the plain `-SNAPSHOT`. A repository that cannot answer (401, 5xx) fails the run. See `map-train-versions`. |
 | `RELEASE_TRAIN_REPOSITORY` | variable | The release train repository, `owner/repo`. The caller gives it as the input `release-train-repository`. If it is not set, the release train is `spring-io/release-train`. |
 
 Everything that can be done with the token of the workflow itself, `GITHUB_TOKEN`, is: the permissions of the workflow are `contents: read`, and it reads the milestones of the OSS repository, which is public. It cannot read the milestones of the commercial repository, which is private (that needs `issues: read`, and a called workflow cannot widen the permissions of its caller). `RELEASE_AUTOMATION_TOKEN` is only used where `GITHUB_TOKEN` cannot:

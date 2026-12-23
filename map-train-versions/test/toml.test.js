@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { readVersions, setVersion } from "../src/toml.js";
+import { readLibraries, readVersions, setVersion } from "../src/toml.js";
 
 const toml = `# a comment: micrometer = "0.0.0"
 [versions]
@@ -73,4 +73,46 @@ describe("setVersion", () => {
       );
     },
   );
+});
+
+describe("readLibraries", () => {
+  const catalog = `[versions]
+micrometer = "1.16.7"
+spring-framework = "7.0.9"
+spring-security = "7.0.1"
+reactor = "2025.0.7"
+
+[libraries]
+io-micrometer-micrometer-bom = { module = "io.micrometer:micrometer-bom", version.ref = "micrometer" }
+io-micrometer-other = { module = "io.micrometer:other", version.ref = "micrometer" }
+spring-core = { group = "org.springframework", name = "spring-core", version.ref = "spring-framework" }
+# a comment
+reactor = "io.projectreactor:reactor-bom:2025.0.7"
+no-version = { module = "a:b", version = "1.0" }
+spring-web = { module = "org.springframework:spring-web", version.ref = "spring-security" } # trailing
+
+[plugins]
+plugin = { id = "x", version.ref = "reactor" }
+`;
+
+  it("gives the first library of each version, with module or group and name", () => {
+    expect(readLibraries(catalog)).toEqual(
+      new Map([
+        ["micrometer", { group: "io.micrometer", artifact: "micrometer-bom" }],
+        [
+          "spring-framework",
+          { group: "org.springframework", artifact: "spring-core" },
+        ],
+        [
+          "spring-security",
+          { group: "org.springframework", artifact: "spring-web" },
+        ],
+      ]),
+    );
+  });
+
+  it("does not read the other sections, or a library without a version.ref", () => {
+    const libraries = readLibraries(catalog);
+    expect(libraries.has("reactor")).toBe(false);
+  });
 });

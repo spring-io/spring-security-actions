@@ -26,6 +26,44 @@ export function readVersions(text) {
   return versions;
 }
 
+const LIBRARY = /^[A-Za-z0-9_.-]+\s*=\s*\{(.*)\}\s*(?:#.*)?$/;
+const VERSION_REF = /\bversion\.ref\s*=\s*"([^"]+)"/;
+const MODULE = /\bmodule\s*=\s*"([^":\s]+):([^":\s]+)"/;
+const GROUP = /\bgroup\s*=\s*"([^"]+)"/;
+const NAME = /\bname\s*=\s*"([^"]+)"/;
+
+/**
+ * The libraries of the [libraries] section that take their version from a version of the
+ * catalog (`version.ref`), as a Map from the name of that version to the coordinates of the
+ * first of them: { group, artifact }. Only the inline form on one line is read, with
+ * `module = "group:artifact"` or `group = "..."` and `name = "..."`.
+ */
+export function readLibraries(text) {
+  const libraries = new Map();
+  let inLibraries = false;
+  for (const line of text.split(/\r?\n/)) {
+    const section = SECTION.exec(line);
+    if (section) {
+      inLibraries = section[1].trim() === "libraries";
+      continue;
+    }
+    const library = inLibraries ? LIBRARY.exec(line.trim()) : null;
+    const ref = library ? VERSION_REF.exec(library[1]) : null;
+    if (!ref || libraries.has(ref[1])) {
+      continue;
+    }
+    const module = MODULE.exec(library[1]);
+    const group = GROUP.exec(library[1]);
+    const name = NAME.exec(library[1]);
+    if (module) {
+      libraries.set(ref[1], { group: module[1], artifact: module[2] });
+    } else if (group && name) {
+      libraries.set(ref[1], { group: group[1], artifact: name[1] });
+    }
+  }
+  return libraries;
+}
+
 /**
  * The text of the catalog with the version of the [versions] section changed, and
  * everything else the way it was: the other lines, the comments, the spaces around the

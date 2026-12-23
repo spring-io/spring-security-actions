@@ -38,6 +38,8 @@ With the practice train `2026.11.19` and the versions of the template (`7.0.9` f
 | `prefer-hotfix` | `false` | Whether to choose a hotfix version if there is one. |
 | `require-joined` | `true` | Whether a version must have joined the train. |
 | `suffix`, `hotfix-suffix` | empty | Added to the version chosen, see above. |
+| `snapshot-repository-url` | empty | The Maven repository that says which versions have an `-INTERNAL-SNAPSHOT`, see below. |
+| `snapshot-repository-username`, `snapshot-repository-password` | empty | Its credentials, if it needs them. |
 
 ## Outputs
 
@@ -54,27 +56,27 @@ What it did for every version of the train is in its log.
 - the catalog has a newer version than the train
 - a file does not exist, or is not JSON
 - `require-joined` is `true` and there is no train
+- `snapshot-repository-url` is given, and the repository cannot tell whether a version is there (anything but 200 and 404), or no library of the catalog takes its version from a version to be looked up
 
 ## Secrets and permissions
 
 None. It reads files, and calls nothing.
 
-## Overriding the suffix
+## Choosing -SNAPSHOT or -INTERNAL-SNAPSHOT by lookup
 
-The input `snapshot-suffix-overrides` decides the suffix of a project, or of a version of it, whatever `suffix` and `hotfix-suffix` say. One rule per line, or separated by commas:
+OSS does not publish an `-INTERNAL-SNAPSHOT` of every version. With `snapshot-repository-url`, a version that would get `-INTERNAL-SNAPSHOT` (`suffix` is `-INTERNAL-SNAPSHOT`, and it is not a hotfix with its own `hotfix-suffix`) is looked up in that Maven repository first:
+
+- The group and artifact come from the catalog: the first library of `[libraries]` with `version.ref` of the name of the version (`module = "org.springframework:spring-core"`, or `group` and `name`). A version that no library takes its version from fails the run.
+- The repository is asked for `<url>/<group as a path>/<artifact>/<version>-INTERNAL-SNAPSHOT/maven-metadata.xml`, with HTTP Basic if `snapshot-repository-username` or `snapshot-repository-password` is given. **200**: the version is `-INTERNAL-SNAPSHOT`. **404**: it is `-SNAPSHOT`, and the log says so. **Anything else** (401, 403, 5xx, no answer) cannot tell, and fails the run with the address and the status, and never the credentials.
+- A catalog that has either snapshot of the version already is left alone, without asking, and so is one that has the version of the train itself. A hotfix, or a long-term support version (`suffix: -SNAPSHOT`), is never asked.
+- Without `snapshot-repository-url` nothing is asked, and every version gets `suffix`.
 
 ```
-spring-framework=-SNAPSHOT
-spring-data-bom@2025.1.x=-INTERNAL-SNAPSHOT
-spring-framework@7.0.10.1=-INTERNAL-SNAPSHOT
+spring-framework 7.0.9: to 7.0.10-INTERNAL-SNAPSHOT
+spring-ldap 4.0.5: to 4.0.6-SNAPSHOT (4.0.6-INTERNAL-SNAPSHOT is not in the repository, org.springframework.ldap:spring-ldap-core)
 ```
 
-- The version is the one of the project in the train (what `release-versions` lists), and not the name of the train: the version that is chosen for the catalog, a hotfix included. It is a version (`7.0.10`, `7.0.10.1`) or a generation (`7.0.x`). No patterns for the project.
-- The most specific rule wins: the version, then the generation, then the project. It applies to a hotfix too, so `spring-framework=-INTERNAL-SNAPSHOT` makes the snapshot of a hotfix `7.0.10.1-INTERNAL-SNAPSHOT`.
-- The suffix is `-SNAPSHOT` or `-INTERNAL-SNAPSHOT`. A rule that cannot be read, one for a project that is not in the train, and two for the same project and version fail the run with the rule in the message, so that a typo does not change what is built.
-- The log says what it did: `spring-framework 7.0.9: to 7.0.10.1-INTERNAL-SNAPSHOT (override spring-framework=-INTERNAL-SNAPSHOT)`.
-
-`release-branches.yml` passes its input `snapshot-suffix-overrides` to the step of the snapshot branch only. The caller of that workflow gives it from a repository variable (`vars.SNAPSHOT_SUFFIX_OVERRIDES`): the `env` context is not available in the `with` of a job that calls a workflow. Locally, it is `INPUT_SNAPSHOT-SUFFIX-OVERRIDES`.
+`release-branches.yml` finds the commercial snapshot repository (usw1) with `compute-artifact-repository`, and passes its address as `snapshot-repository-url`, and the secrets `SNAPSHOT_REPOSITORY_USERNAME` and `SNAPSHOT_REPOSITORY_PASSWORD`, to the step of the snapshot branch only. Locally, they are `INPUT_SNAPSHOT-REPOSITORY-URL` and so on.
 
 ## Using it
 
